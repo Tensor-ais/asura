@@ -500,6 +500,7 @@ function releaseId(msg=''){
  if(!started)$('netState').textContent='';
  if(!s)return;
  clearTimeout(s.signalTimer);clearTimeout(s.dialTimer);clearTimeout(s.watch);clearTimeout(s.linkTimer);
+ discardGuest(s);
  if(s.peer&&!s.peer.destroyed)s.peer.destroy();
 }
 $('cancel').onclick=()=>{if(!started)releaseId('대기를 취소했습니다.')};
@@ -547,21 +548,44 @@ function commit(d,c){
  }
  syncState();draw();
 }
-function joinRoom(code,guest=false,until=Date.now()+120000,tries=0,saved=null){
+// Start guest registration while PeerServer decides who owns this room.
+function prepareGuest(){
+ const id='asuraguest-'+randomCode();
+ try{
+  const peer=new Peer(id);
+  peer.on('error',()=>{});
+  peer.on('connection',rejectEarly);
+  return {id,peer};
+ }catch{return null}
+}
+function rejectEarly(conn){conn.close()}
+function discardGuest(s){
+ const peer=s.prepared?.peer;
+ s.prepared=null;
+ if(peer&&!peer.destroyed)peer.destroy();
+}
+function joinRoom(code,guest=false,until=Date.now()+120000,tries=0,saved=null,prepared=null){
  const id='chessasura-'+code;
  const s=room={code,guest,deadline:until,ready:false,rev:0,sid:'',dial:0,signal:0,tries};
  const live=()=>room===s;
  $('go').disabled=$('code').disabled=true;$('cancel').hidden=false;
  note(guest?'방에 연결 중…':'방을 확인하는 중…');
  let p;
- s.player=guest?(saved?.player||'asuraguest-'+randomCode()):id;
+ if(prepared&&(prepared.peer.destroyed||prepared.peer.disconnected)){
+  discardGuest({prepared});prepared=null;
+ }
+ s.player=guest?(saved?.player||prepared?.id||'asuraguest-'+randomCode()):id;
  if(saved){
   s.sid=saved.sid;s.rev=saved.rev;s.opponent=saved.player;
   me=guest?'b':'w';window._code=s.sid;
   if(!started)start();
   restore(saved.state);lt=saved.saved;
  }
- try{p=s.peer=new Peer(s.player)}
+ try{
+  p=s.peer=prepared?.peer||new Peer(s.player);
+  if(prepared)p.off('connection',rejectEarly);
+  if(!guest&&!saved)s.prepared=prepareGuest();
+ }
  catch{room=null;return releaseId('방에 연결하지 못했습니다.')}
  function stop(msg){
   if(!live())return;
@@ -611,7 +635,7 @@ function joinRoom(code,guest=false,until=Date.now()+120000,tries=0,saved=null){
   if(started&&!s.deadline)s.deadline=Date.now()+120000;
   if(!started&&!guest){s.sid='';s.opponent=null}
   checkpoint();old.close();status();
-  if(guest)schedule();else if(!started)note('상대를 기다리는 중…');
+  if(guest){if(!started)note('연결을 다시 시도하는 중…');schedule()}else if(!started)note('상대를 기다리는 중…');
  };
  function ready(){
   s.confirmed=true;s.ready=true;s.pending=false;s.deadline=0;s.dial=0;s.last=Date.now();
@@ -620,6 +644,7 @@ function joinRoom(code,guest=false,until=Date.now()+120000,tries=0,saved=null){
  function attach(conn){
   if(!live()||s.link||over){conn.close();return}
   s.link=conn;
+  if(!started)note('상대와 연결 중…');
   const active=()=>live()&&s.link===conn;
   const lost=()=>{if(active())s.drop()};
   s.linkTimer=setTimeout(lost,25000);
@@ -667,13 +692,15 @@ function joinRoom(code,guest=false,until=Date.now()+120000,tries=0,saved=null){
   }
   attach(conn);
  });
- p.on('open',()=>{
+ function onOpen(){
   if(!live()||s.switching)return;
+  discardGuest(s);
   clearTimeout(s.watch);clearTimeout(s.signalTimer);s.signalTimer=null;
   s.opened=true;s.signal=0;s.signalSince=0;
   if(!guest&&!started){s.deadline=0;note('상대를 기다리는 중… (방 코드: '+code+')')}
   status();dial();
- });
+ }
+ p.on('open',onOpen);
  p.on('error',e=>{
   if(!live()||s.switching)return;
   if(saved&&!s.opened){
@@ -686,7 +713,8 @@ function joinRoom(code,guest=false,until=Date.now()+120000,tries=0,saved=null){
    },wait);return;
   }
   if(!guest&&!s.opened&&e.type==='unavailable-id'){
-   releaseId();joinRoom(code,true,until,tries);return;
+   const next=s.prepared;s.prepared=null;
+   releaseId();joinRoom(code,true,until,tries,null,next);return;
   }
   if(guest&&e.type==='peer-unavailable'){
    if(!started)return retryHost();
@@ -699,7 +727,7 @@ function joinRoom(code,guest=false,until=Date.now()+120000,tries=0,saved=null){
  p.on('disconnected',retrySignal);
  p.on('close',()=>{if(live()&&!s.switching)stop('방 서버 연결이 종료됐습니다.')});
  s.watch=setTimeout(()=>{if(live()&&!p.open){if(saved){releaseId();joinRoom(code,guest,until,tries+1,saved)}else stop('방 서버 응답 시간 초과')}},20000);
- status();
+ if(p.open)onOpen();else status();
 }
 setInterval(()=>{
  const s=room;if(!s)return;
@@ -725,5 +753,5 @@ $('go').onclick=()=>{
  if(!/^[a-z0-9]+(?:[_-][a-z0-9]+)*$/.test(code))return note('영문·숫자와 단어 사이의 - 또는 _를 사용하세요.');
  joinRoom(code);
 };
-loadDisk();//t
+loadDisk();
 </script></body></html>
