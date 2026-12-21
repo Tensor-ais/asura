@@ -40,6 +40,8 @@ button,input{border-radius:12px;border:1px solid #8884;padding:9px 14px;transiti
 button{background:var(--card);color:var(--fg);font-weight:600}
 button:hover{transform:translateY(-1px);box-shadow:0 3px 8px #0003}
 #go{background:var(--ac);color:#fff;border-color:transparent}
+#relay{margin-top:10px;font-size:14px}
+#relay input{display:block;box-sizing:border-box;width:100%;margin-top:6px}
 #bd{box-sizing:border-box;width:100%;border:8px solid var(--rim);border-radius:10px;box-shadow:0 10px 28px #0005}
 .sq{font-size:min(9vw,46px);transition:background .1s}
 .sq.s{background:var(--sel)!important}
@@ -131,7 +133,16 @@ html:has(#pk:not([hidden])),body:has(#pk:not([hidden])){overflow:hidden}
  <div>방 코드를 정해 두 사람이 같은 코드를 입력하면 연결돼요. 먼저 입장한 사람이 백입니다. 두 자리가 모두 차면 자동으로 관전합니다.</div>
  <div class="row" style="margin-top:8px"><input id="code" placeholder="방 코드" style="flex:1;min-width:0"><button id="go">입장</button><button id="cancel" hidden>대기 취소</button></div>
  <button id="loc" style="margin-top:8px">한 화면에서 둘이 하기</button>
- <div id="lm" style="margin-top:6px"><small></small></div>
+ <div id="lm" role="status" style="margin-top:6px"><small></small></div>
+ <details id="relay">
+  <summary>직접 연결이 안 될 때 · TURN 설정</summary>
+  <small>사용할 중계 서버가 있다면 입장 전에 입력하세요. 설정은 이 페이지에서만 사용합니다.</small>
+  <form id="turnSettings" autocomplete="off">
+   <input id="turnUrl" aria-label="TURN 주소" placeholder="turns:서버주소:443?transport=tcp" spellcheck="false">
+   <input id="turnUser" aria-label="TURN 사용자 이름" placeholder="TURN 사용자 이름" autocomplete="username">
+   <input id="turnPass" aria-label="TURN 비밀번호" placeholder="TURN 비밀번호" type="password" autocomplete="off">
+  </form>
+ </details>
  <div id="scb" style="margin-top:12px;font-size:13px;line-height:1.65"><b>규칙</b>
   <ul style="margin:4px 0 0;padding-left:18px">
    <li>체크메이트 없이 상대 왕을 직접 잡으면 즉시 승리해요.</li>
@@ -617,6 +628,21 @@ $('code').addEventListener('keydown',e=>{if(e.key==='Enter')$('go').onclick()});
 
 // 방은 PeerJS ID, 세션은 한 판에만 유효한 무작위 코드다.
 let room=null,watching=false,warm=null;
+// PeerJS 1.5.4의 기본 TURN 서비스는 종료됐다. 모든 역할에 같은 ICE 설정을 사용한다.
+const stunServers=[{urls:'stun:stun.l.google.com:19302'},{urls:'stun:stun.cloudflare.com:3478'}];
+let iceServers=stunServers;
+function createPeer(id){return new Peer(id,{config:{iceServers}})}
+function configureIce(){
+ const urls=$('turnUrl').value.trim(),username=$('turnUser').value.trim(),credential=$('turnPass').value;
+ const relay=urls||username||credential;
+ if(relay){
+  if(!/^turns?:/i.test(urls)||!username||!credential)return false;
+  try{new RTCPeerConnection({iceServers:[{urls,username,credential}]}).close()}catch{return false}
+ }
+ if(relay||iceServers!==stunServers)clearWarm();
+ iceServers=relay?[...stunServers,{urls,username,credential}]:stunServers;
+ return true;
+}
 function warmUp(){
  if(!started&&!room&&!warm)warm=prepareGuest();
 }
@@ -744,7 +770,7 @@ function status(){
 }
 function releaseId(msg=''){
  const s=room;room=null;clearWarm();if(!started)watching=false;
- $('go').disabled=$('code').disabled=false;$('cancel').hidden=true;
+ $('go').disabled=$('code').disabled=false;$('cancel').hidden=true;$('relay').hidden=false;
  note(msg);
  if(!started)$('netState').textContent='';
  if(!s)return;
@@ -827,7 +853,7 @@ function replayBlack(list){
 function prepareGuest(){
  const id='asuraguest-'+randomCode();
  try{
-  const peer=new Peer(id);
+  const peer=createPeer(id);
   peer.on('error',()=>{});
   peer.on('connection',rejectEarly);
   return {id,peer};
@@ -846,7 +872,7 @@ function joinRoom(code,guest=false,until=Date.now()+120000,tries=0,saved=null,pr
  const id='chessasura-'+code;
  const s=room={code,guest,moves:[],viewers:new Set(),viewId:randomCode(),deadline:until,ready:false,rev:0,sid:'',dial:0,signal:0,tries};
  const live=()=>room===s;
- $('go').disabled=$('code').disabled=true;$('cancel').hidden=false;
+ $('go').disabled=$('code').disabled=true;$('cancel').hidden=false;$('relay').hidden=true;
  note(guest?'방에 연결 중…':'방을 확인하는 중…');
  let p;
  if(prepared&&(prepared.peer.destroyed||prepared.peer.disconnected)){
@@ -860,7 +886,7 @@ function joinRoom(code,guest=false,until=Date.now()+120000,tries=0,saved=null,pr
   restore(saved.state);lt=saved.saved;
  }
  try{
-  p=s.peer=prepared?.peer||new Peer(s.player);
+  p=s.peer=prepared?.peer||createPeer(s.player);
   if(prepared)p.off('connection',rejectEarly);
   if(!guest&&!saved){s.prepared=warm||prepareGuest();warm=null}
  }
@@ -898,9 +924,11 @@ function joinRoom(code,guest=false,until=Date.now()+120000,tries=0,saved=null,pr
  }
  function dial(){
   if(!live()||!guest||s.link||s.switching||!p.open||over)return;
-  clearTimeout(s.dialTimer);
-  try{attach(p.connect(id,{reliable:true,metadata:{sid:started?s.sid:'',version:2,watch:watching}}))}
-  catch{schedule()}
+  clearTimeout(s.dialTimer);s.dialTimer=null;
+  // After ack the host may have started even if its first state packet was lost.
+  const metadata={sid:started?s.sid:'',pendingSid:started?'':s.sid,version:2,watch:watching};
+  try{attach(p.connect(id,{reliable:true,metadata}))}
+  catch{if(!started)note('WebRTC 연결을 다시 시도하는 중…');schedule()}
  }
  function schedule(){
   if(!live()||!guest||s.switching||s.dialTimer||over)return;
@@ -914,7 +942,8 @@ function joinRoom(code,guest=false,until=Date.now()+120000,tries=0,saved=null,pr
   if(started&&!s.deadline)s.deadline=Date.now()+120000;
   if(!started&&!guest){s.sid='';s.opponent=null}
   checkpoint();old.close();status();
-  if(guest){if(!started)note('연결을 다시 시도하는 중…');schedule()}else if(!started)note('상대를 기다리는 중…');
+  if(guest)schedule();
+  if(!started)note('WebRTC 연결 재시도 중… 계속 실패하면 대기를 취소하고 다른 네트워크나 TURN 설정을 사용해 보세요.');
  };
  function ready(){
   s.confirmed=true;s.ready=true;s.pending=false;s.deadline=0;s.dial=0;s.last=Date.now();
@@ -926,8 +955,10 @@ function joinRoom(code,guest=false,until=Date.now()+120000,tries=0,saved=null,pr
   if(!started)note('상대와 연결 중…');
   const active=()=>live()&&s.link===conn;
   const lost=()=>{if(active())s.drop()};
-  s.linkTimer=setTimeout(lost,25000);
+  s.linkTimer=setTimeout(lost,15000);
   conn.on('close',lost);conn.on('error',lost);
+  const pc=conn.peerConnection;
+  pc?.addEventListener('connectionstatechange',()=>{if(pc.connectionState==='failed')lost()});
   conn.on('open',()=>{
    if(!active()||guest)return;
    if(!s.sid){s.sid=randomCode();s.opponent=conn.peer}
@@ -985,14 +1016,16 @@ function joinRoom(code,guest=false,until=Date.now()+120000,tries=0,saved=null,pr
  }
  p.on('connection',conn=>{
   const meta=conn.metadata;
-  if(live()&&!guest&&!over&&meta?.version===2&&!meta.sid&&
-    (meta.watch||((s.link||s.sid)&&s.opponent!==conn.peer))){
-    addViewer(s,conn);return;
+  if(!live()||guest||over||meta?.version!==2){conn.close();return}
+  // The guest can retry before the old channel opens or reports failure.
+  const opponent=s.link?.peer||s.opponent;
+  if(meta.sid===''&&(meta.watch||(opponent&&opponent!==conn.peer))){
+   addViewer(s,conn);return;
   }
-  if(!live()||guest||s.link||over||meta?.version!==2||
-    (s.sid?(s.opponent!==conn.peer||meta.sid!==s.sid):meta.sid!=='')){
-    conn.close();return;
+  if(started?(s.opponent!==conn.peer||(meta.sid||meta.pendingSid)!==s.sid):meta.sid!==''){
+   conn.close();return;
   }
+  if(s.link)s.drop();
   attach(conn);
  });
  function onOpen(){
@@ -1025,18 +1058,22 @@ function joinRoom(code,guest=false,until=Date.now()+120000,tries=0,saved=null,pr
   }
   if(guest&&e.type==='peer-unavailable'){
    if(watching&&!started)return stop('관전할 방을 찾지 못했습니다.');
-   if(!started&&tries===0){releaseId();joinRoom(code,false,until,1);return}
    if(!started)return retryHost();
    s.drop();schedule();return;
   }
-  if(['webrtc','peer-unavailable'].includes(e.type))return;
+  if(e.type==='webrtc'){
+   // PeerJS also emits this for a single rejected ICE candidate. Don't tear down a working channel.
+   if(guest&&s.link&&!s.link.open&&!s.link.peerConnection?.localDescription)s.drop();
+   return;
+  }
+  if(e.type==='peer-unavailable')return;
+  if(e.type==='browser-incompatible')return stop('WebRTC를 사용할 수 없습니다. Chrome 또는 Safari에서 열어 주세요.');
   if(!s.opened){
-   if(!['invalid-id','invalid-key','browser-incompatible'].includes(e?.type)&&tries<3&&Date.now()<until){
+   if(!['invalid-id','invalid-key'].includes(e?.type)&&tries<3&&Date.now()<until){
     s.switching=true;clearTimeout(s.watch);note('연결을 다시 시도하는 중…');
     s.signalTimer=setTimeout(()=>{
      if(!live())return;
-     const next=s.prepared;s.prepared=null;
-     releaseId();joinRoom(code,true,until,tries+1,null,next);
+     releaseId();joinRoom(code,guest,until,tries+1);
     },delayFor(tries));return;
    }
    return stop('방에 연결하지 못했습니다. 네트워크를 확인해 주세요.');
@@ -1076,10 +1113,13 @@ function enterRoom(){
  if(started||room)return;
  const code=$('code').value.trim().toLowerCase();
  if(!/^[a-z0-9]+(?:[_-][a-z0-9]+)*$/.test(code))return note('영문·숫자와 단어 사이의 - 또는 _를 사용하세요.');
+ if(!configureIce()){
+  $('relay').open=true;return note('TURN 주소, 사용자 이름, 비밀번호를 확인하거나 모두 비워 주세요.');
+ }
  watching=false;
- const next=warm;warm=null;
- joinRoom(code,true,Date.now()+120000,0,null,next);
+ joinRoom(code);
 }
+$('turnSettings').onsubmit=e=>{e.preventDefault();enterRoom()};
 $('go').onclick=enterRoom;
 $('code').addEventListener('focus',warmUp);
 warmUp();
