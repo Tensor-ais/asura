@@ -75,8 +75,8 @@ html:has(#dx:not([hidden])),body:has(#dx:not([hidden])){overflow:hidden}
 <div id="storageWarning" hidden role="alert">연결이 끊기면 자동으로 돌아오지 못할 수 있습니다.</div>
 <div id="netState" role="status" style="font-size:14px;overflow-wrap:anywhere;margin:8px 0"></div>
 <div id="lobby" class="card" hidden>
- <div>방 코드를 정해 두 사람이 같은 코드를 입력하면 연결돼요. 먼저 입장한 사람이 백입니다. 대국 중인 방에 들어가면 관전합니다.</div>
- <div class="row" style="margin-top:8px"><input id="code" placeholder="방 코드" style="flex:1;min-width:0"><button id="go">입장</button><button id="watch">관전</button><button id="cancel" hidden>대기 취소</button></div>
+ <div>방 코드를 정해 두 사람이 같은 코드를 입력하면 연결돼요. 먼저 입장한 사람이 백입니다. 두 자리가 모두 차면 자동으로 관전합니다.</div>
+ <div class="row" style="margin-top:8px"><input id="code" placeholder="방 코드" style="flex:1;min-width:0"><button id="go">입장</button><button id="cancel" hidden>대기 취소</button></div>
  <button id="loc" style="margin-top:8px">한 화면에서 둘이 하기</button>
  <div id="lm" style="margin-top:6px"><small></small></div>
  <div id="scb" style="margin-top:12px;font-size:13px;line-height:1.65"><b>규칙</b>
@@ -526,7 +526,7 @@ function status(){
 }
 function releaseId(msg=''){
  const s=room;room=null;clearWarm();if(!started)watching=false;
- $('watch').disabled=$('go').disabled=$('code').disabled=false;$('cancel').hidden=true;
+ $('go').disabled=$('code').disabled=false;$('cancel').hidden=true;
  note(msg);
  if(!started)$('netState').textContent='';
  if(!s)return;
@@ -599,7 +599,7 @@ function joinRoom(code,guest=false,until=Date.now()+120000,tries=0,saved=null,pr
  const id='chessasura-'+code;
  const s=room={code,guest,viewers:new Set(),viewId:randomCode(),deadline:until,ready:false,rev:0,sid:'',dial:0,signal:0,tries};
  const live=()=>room===s;
- $('watch').disabled=$('go').disabled=$('code').disabled=true;$('cancel').hidden=false;
+ $('go').disabled=$('code').disabled=true;$('cancel').hidden=false;
  note(guest?'방에 연결 중…':'방을 확인하는 중…');
  let p;
  if(prepared&&(prepared.peer.destroyed||prepared.peer.disconnected)){
@@ -802,17 +802,16 @@ setInterval(()=>{
  }
  if(started&&!s.ready)status();
 },500);
-function enterRoom(viewOnly){
+function enterRoom(){
  if(started||room)return;
  const code=$('code').value.trim().toLowerCase();
  if(!/^[a-z0-9]+(?:[_-][a-z0-9]+)*$/.test(code))return note('영문·숫자와 단어 사이의 - 또는 _를 사용하세요.');
- watching=viewOnly;
+ watching=false;
  const next=warm;warm=null;
- if(viewOnly||next?.peer.open)joinRoom(code,true,Date.now()+120000,0,null,next);
+ if(next?.peer.open)joinRoom(code,true,Date.now()+120000,0,null,next);
  else{warm=next;joinRoom(code)}
 }
-$('go').onclick=()=>enterRoom(false);
-$('watch').onclick=()=>enterRoom(true);
+$('go').onclick=enterRoom;
 $('code').addEventListener('focus',warmUp);
 warmUp();
 loadDisk();
