@@ -433,12 +433,13 @@ function draw(){if(!started)return;if(drag&&!validDrag(drag))clearDrag();const r
  if(res&&rsd.hidden){rsd.hidden=0;const t=res.w=='d'?'🤝 무승부':(local||watching)?(res.w=='w'?'⚪ 백 승리!':'⚫ 흑 승리!'):res.w==me?'🎉 승리!':'😢 패배';const b=document.createElement('b'),s=document.createElement('div'),bt=document.createElement('button');b.textContent=t;s.style.fontSize='13px';s.textContent=res.why;bt.textContent='다시 하기';bt.onclick=()=>location.reload();rsd.append(b,s,bt)}
  const v=local?'w':me,bd=$('bd'),ss=(local||turn==me)&&sel?sel:null,tgs=ss?tg:[];
  const sg=JSON.stringify([B,ss,tgs,v,window.lastMove,[...A.w],[...A.b],chain,hint,duel,phase,turn,ui.mode,over,room?.ready,room?.pending]);
+ if(follow&&(!validDrag(follow)||sg!==window._sg))stopFollow();
  if(sg!=window._sg){window._sg=sg;bd.innerHTML='';
   for(let i=0;i<8;i++)for(let j=0;j<8;j++){const r=v=='w'?i:7-i,c=v=='w'?j:7-j,q=B[r][c],d=document.createElement('div');
    d.className='sq '+((r+c)%2?'d':'l')+(ss&&ss[0]==r&&ss[1]==c?' s':'')+(tgs.some(t=>t[0]==r&&t[1]==c)?' t':'')+(window.lastMove&&((window.lastMove[0]==r&&window.lastMove[1]==c)||(window.lastMove[2]==r&&window.lastMove[3]==c))?' lm':'')+(hint&&((hint[0]==r&&hint[1]==c)||(hint[2]==r&&hint[3]==c))?' hn':'')+(q&&duel&&(q.i==duel.a||q.i==duel.b)?' du':'');
    if(q)d.innerHTML=pimg(q)||'<span class="'+q.c+'">'+U[q.t][q.c=='w'?0:1]+bad(q)+'</span>';
    d.dataset.r=r;d.dataset.c=c;if(draggableAt(r,c))d.classList.add("movable");
-   d.onclick=()=>click(r,c);d.oncontextmenu=e=>{e.preventDefault();if(drag)return;click(r,c,1)};bd.appendChild(d)}}
+   d.onclick=e=>clickSquare(e,r,c);d.oncontextmenu=e=>{e.preventDefault();if(drag)return;click(r,c,1)};bd.appendChild(d)}}
  const a=v,b=opp(v);$('c0').textContent=fm(T[a]);$('c1').textContent=fm(T[b]);
  $('c0').className='clk'+(turn==a&&phase=='play'&&!over?' on':'');$('c1').className='clk'+(turn==b&&phase=='play'&&!over?' on':'');
  $('s0').textContent='점수 '+tot(a);$('s1').textContent='점수 '+tot(b);
@@ -537,13 +538,58 @@ function squareAt(x,y){
  const el=document.elementFromPoint(x,y)?.closest('#bd .sq');
  return el&&[+el.dataset.r,+el.dataset.c,el];
 }
+let follow=null;
+function lift(d){
+  d.el=board.querySelector('[data-r="'+d.r+'"][data-c="'+d.c+'"]');
+  const b=d.el.getBoundingClientRect();
+  const ghost=d.ghost=document.createElement('div');
+  ghost.className='sq carried';ghost.setAttribute('aria-hidden','true');
+  ghost.style.width=b.width+'px';ghost.style.height=b.height+'px';
+  ghost.style.fontSize=getComputedStyle(d.el).fontSize;ghost.innerHTML=d.el.innerHTML;
+  document.body.append(ghost);d.px=d.x-b.left;d.py=d.y-b.top;
+  ghost.style.transformOrigin=d.px+'px '+d.py+'px';
+  d.el.classList.add('lifted');board.classList.add('dragging');
+  for(const el of board.querySelectorAll('.t'))el.classList.add('legal');
+}
+function place(d,e){
+ d.ghost.style.transform='translate3d('+(d.cx-d.px)+'px,'+(d.cy-d.py)+'px,0) var(--piece-lift)';
+ const target=squareAt(e.clientX,e.clientY)?.[2];
+ d.hover?.classList.remove('landing');
+ d.hover=target?.classList.contains('legal')?target:null;
+ d.hover?.classList.add('landing');
+}
+function dropVisual(d){
+ d.ghost?.remove();
+ board.classList.remove('dragging');
+ for(const el of board.children)el.classList.remove('lifted','legal','landing');
+}
+function stopFollow(){
+ if(!follow)return;
+ dropVisual(follow);follow=null;
+}
+function clickSquare(e,r,c){
+ const mouse=e.pointerType==='mouse'&&e.detail>0;
+ stopFollow();
+ if(mouse&&!chain&&sel?.[0]===r&&sel[1]===c&&draggableAt(r,c)){
+  sel=null;tg=[];draw();return;
+ }
+ const pickup=mouse&&draggableAt(r,c)&&!tg.some(t=>t[0]===r&&t[1]===c);
+ click(r,c);
+ if(!pickup||sel?.[0]!==r||sel[1]!==c||!draggableAt(r,c))return;
+ follow={r,c,p:B[r][c],turn,rev:room?.rev,x:e.clientX,y:e.clientY,cx:e.clientX,cy:e.clientY};
+ lift(follow);place(follow,e);
+}
+addEventListener('pointerdown',stopFollow,true);
+addEventListener('pointermove',e=>{
+ if(!follow||e.pointerType!=='mouse')return;
+ if(!validDrag(follow)||!follow.el.isConnected)return stopFollow();
+ follow.cx=e.clientX;follow.cy=e.clientY;place(follow,e);
+});
 function clearDrag(){
  const d=drag;if(!d)return;
  drag=null;
  if(board.hasPointerCapture(d.id))board.releasePointerCapture(d.id);
- d.ghost?.remove();
- board.classList.remove('dragging');
- for(const el of board.children)el.classList.remove('lifted','legal','landing');
+ dropVisual(d);
 }
 board.addEventListener('dragstart',e=>e.preventDefault());
 board.addEventListener('pointerdown',e=>{
@@ -560,23 +606,10 @@ addEventListener('pointermove',e=>{
   if(Math.hypot(e.clientX-d.x,e.clientY-d.y)<(e.pointerType==='touch'?8:5))return;
   board.setPointerCapture(d.id);
   sel=[d.r,d.c];tg=gen(d.r,d.c);draw();
-  d.el=board.querySelector('[data-r="'+d.r+'"][data-c="'+d.c+'"]');
-  const b=d.el.getBoundingClientRect();
-  const ghost=d.ghost=document.createElement('div');
-  ghost.className='sq carried';ghost.setAttribute('aria-hidden','true');
-  ghost.style.width=b.width+'px';ghost.style.height=b.height+'px';
-  ghost.style.fontSize=getComputedStyle(d.el).fontSize;ghost.innerHTML=d.el.innerHTML;
-  document.body.append(ghost);d.px=d.x-b.left;d.py=d.y-b.top;
-  ghost.style.transformOrigin=d.px+'px '+d.py+'px';
-  d.el.classList.add('lifted');board.classList.add('dragging');
-  for(const el of board.querySelectorAll('.t'))el.classList.add('legal');
+  lift(d);
  }
  e.preventDefault();
- d.ghost.style.transform='translate3d('+(d.cx-d.px)+'px,'+(d.cy-d.py)+'px,0) var(--piece-lift)';
- const target=squareAt(e.clientX,e.clientY)?.[2];
- d.hover?.classList.remove('landing');
- d.hover=target?.classList.contains('legal')?target:null;
- d.hover?.classList.add('landing');
+ place(d,e);
 },{passive:false});
 addEventListener('pointerup',e=>{
  const d=drag;if(!d||d.id!==e.pointerId)return;
@@ -588,7 +621,7 @@ addEventListener('pointerup',e=>{
  else if(!chain){sel=null;tg=[];draw()}
 });
 function cancelDrag(){
- const lifted=drag?.ghost;clearDrag();
+ const lifted=drag?.ghost||follow;stopFollow();clearDrag();
  if(lifted&&!chain){sel=null;tg=[];draw()}
 }
 for(const type of ['pointercancel','lostpointercapture'])addEventListener(type,e=>{
