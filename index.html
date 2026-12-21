@@ -120,6 +120,9 @@ html:has(#pk:not([hidden])),body:has(#pk:not([hidden])){overflow:hidden}
 #bd .landing{outline:3px solid #276332;outline-offset:-3px;background:#c9df8a}
 #bd .landing:after{display:none}
 .sq.carried{position:fixed;left:0;top:0;pointer-events:none;z-index:45;overflow:visible;filter:drop-shadow(0 10px 5px #2617076b);will-change:transform}
+:root{--piece-lift:rotate(-14deg) scale(1.13)}
+#bd .sq.s:not(.lifted){overflow:visible;z-index:2}
+#bd .sq.s:not(.lifted)>:is(img,span){pointer-events:none;display:block;transform:translateY(-6%) var(--piece-lift);filter:drop-shadow(0 6px 4px #26170766)}
 </style></head><body>
 <button id="dex" style="float:right;margin-top:6px;font-size:13px">증강 도감</button><h1>♟ 체스 아수라장</h1>
 <div id="storageWarning" hidden role="alert">연결이 끊기면 자동으로 돌아오지 못할 수 있습니다.</div>
@@ -523,39 +526,11 @@ function squareAt(x,y){
  const el=document.elementFromPoint(x,y)?.closest('#bd .sq');
  return el&&[+el.dataset.r,+el.dataset.c,el];
 }
-// Anchor the piece at the actual contact point. A damped pendulum
-// receives an impulse when the hand changes horizontal velocity.
-function hangPiece(d,b){
- const g=d.ghost,px=d.x-b.left,py=d.y-b.top;
- g.style.transformOrigin=px+'px '+py+'px';
- const still=matchMedia('(prefers-reduced-motion: reduce)').matches;
- const clamp=(v,n)=>Math.max(-n,Math.min(n,v));
- const rest=still?0:clamp((px/b.width-.5)*.6,.24);
- let angle=0,omega=still?0:((d.cx-d.x)>=0?2.8:-2.8),speed=0;
- let last=performance.now(),x=d.x,y=d.y,lift=0;
- function frame(now){
-  if(drag!==d)return;
-  const dt=Math.max(.005,Math.min(.032,(now-last)/1000));last=now;
-  const vx=clamp((d.cx-x)/dt,1600),vy=clamp((d.cy-y)/dt,1600);
-  x=d.cx;y=d.cy;
-  if(!still){
-   const next=speed+(vx-speed)*(1-Math.exp(-24*dt));
-   omega+=.0038*(next-speed);speed=next;
-   omega+=(-104*Math.sin(angle-rest)-5.6*omega+clamp(vy*.006,5)*Math.sin(angle))*dt;
-   angle=clamp(angle+omega*dt,.59);
-   if(Math.abs(angle)>=.59)omega*=-.22;
-  }
-  lift=still?1:lift+(1-lift)*(1-Math.exp(-22*dt));
-  g.style.transform='translate3d('+(x-px)+'px,'+(y-py)+'px,0) perspective(580px) rotateZ('+angle+'rad) rotateY('+(-angle*.46)+'rad) rotateX('+(still?0:-9*lift)+'deg) scale('+(1+.16*lift)+')';
-  d.frame=requestAnimationFrame(frame);
- }
- frame(last);
-}
 function clearDrag(){
  const d=drag;if(!d)return;
  drag=null;
  if(board.hasPointerCapture(d.id))board.releasePointerCapture(d.id);
- cancelAnimationFrame(d.frame);d.ghost?.remove();
+ d.ghost?.remove();
  board.classList.remove('dragging');
  for(const el of board.children)el.classList.remove('lifted','legal','landing');
 }
@@ -580,11 +555,13 @@ addEventListener('pointermove',e=>{
   ghost.className='sq carried';ghost.setAttribute('aria-hidden','true');
   ghost.style.width=b.width+'px';ghost.style.height=b.height+'px';
   ghost.style.fontSize=getComputedStyle(d.el).fontSize;ghost.innerHTML=d.el.innerHTML;
-  document.body.append(ghost);hangPiece(d,b);
+  document.body.append(ghost);d.px=d.x-b.left;d.py=d.y-b.top;
+  ghost.style.transformOrigin=d.px+'px '+d.py+'px';
   d.el.classList.add('lifted');board.classList.add('dragging');
   for(const el of board.querySelectorAll('.t'))el.classList.add('legal');
  }
  e.preventDefault();
+ d.ghost.style.transform='translate3d('+(d.cx-d.px)+'px,'+(d.cy-d.py)+'px,0) var(--piece-lift)';
  const target=squareAt(e.clientX,e.clientY)?.[2];
  d.hover?.classList.remove('landing');
  d.hover=target?.classList.contains('legal')?target:null;
