@@ -1475,7 +1475,7 @@ function joinRoom(code,guest=false,until=Date.now()+120000,tries=0,saved=null,jo
  function disposeRace(group,keep=null){
   if(races.get(group.key)!==group)return;
   races.delete(group.key);
-  clearTimeout(group.reverseTimer);clearTimeout(group.timer);clearInterval(group.progress);
+  clearTimeout(group.timer);clearInterval(group.progress);
   if(!guest){
    finished.add(group.key);
    if(finished.size>128)finished.delete(finished.values().next().value);
@@ -1720,22 +1720,18 @@ function joinRoom(code,guest=false,until=Date.now()+120000,tries=0,saved=null,jo
   const group=races.get(key)||newRace(key,attempt,conn.peer);
   if([...group.channels].filter(c=>!c.metadata?.reverse).length>=2){conn.close();return}
   if(!started&&!s.link)$('joinOnly').hidden=true;
-  if(!group.reversePlanned&&meta.reverseCapable===true&&!meta.watch&&
-     /^asuraguest-[a-f0-9]{24}$/.test(conn.peer)&&
-     (!started?!s.link||s.link.peer===conn.peer:
-       s.opponent===conn.peer&&(meta.sid||meta.pendingSid)===s.sid)){
-   // Keep the game roles fixed. Only the direction of the WebRTC offer changes.
-   group.reversePlanned=true;
-   group.reverseTimer=setTimeout(()=>{
-    if(!live()||over||!p.open||races.get(key)!==group)return;
-    try{
-     const metadata={version:2,reverse:true,raceId:meta.raceId,attempt};
-     const back=p.connect(group.peer,{reliable:true,metadata});
-     if(back)compete(group,back,meta);
-    }catch{}
-   },850);
-  }
   compete(group,conn);
+  // Start the return offer as soon as the first request identifies the guest.
+  if(races.get(key)!==group||group.reverseStarted||!p.open||meta.reverseCapable!==true||meta.watch)return;
+  if(!/^asuraguest-[a-f0-9]{24}$/.test(conn.peer))return;
+  if(started?(s.opponent!==conn.peer||(meta.sid||meta.pendingSid)!==s.sid):
+     (meta.sid!==''||(s.link&&s.link.peer!==conn.peer)))return;
+  group.reverseStarted=true;
+  try{
+   const metadata={version:2,reverse:true,raceId:meta.raceId,attempt};
+   const back=p.connect(group.peer,{reliable:true,metadata});
+   if(back)compete(group,back,meta);
+  }catch{} // The two guest offers remain active.
  });
  function route(conn,at,meta=conn.metadata){
   // The guest can retry before the old channel opens or reports failure.
