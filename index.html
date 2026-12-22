@@ -266,7 +266,7 @@ e.onicecandidate=event=>{
  if(!candidate?.candidate)return;
  const send=()=>{if(this.connection.peerConnection===e)i.socket.send({type:O.Candidate,payload:{candidate,type:r,connectionId:n},dst:t})};
  if(this.iceBatch)this.iceBatch.push({line:candidate.candidate,send});else send();
-},e.oniceconnectionstatechange=()=>{switch(e.iceConnectionState){case"failed":eI.log("iceConnectionState is failed, closing connections to "+t),this.connection.emitError(D.NegotiationFailed,"Negotiation of connection to "+t+" failed."),this.connection.close();break;case"closed":eI.log("iceConnectionState is closed, closing connections to "+t),this.connection.emitError(D.ConnectionClosed,"Connection to "+t+" closed."),this.connection.close();break;case"disconnected":eI.log("iceConnectionState changed to disconnected on the connection with "+t);break;case"completed":e.onicecandidate=()=>{}}this.connection.emit("iceStateChanged",e.iceConnectionState)},eI.log("Listening for data channel"),e.ondatachannel=e=>{eI.log("Received data channel");let r=e.channel;i.getConnection(t,n)._initializeDataChannel(r)},eI.log("Listening for remote stream"),e.ontrack=e=>{eI.log("Received remote stream");let r=e.streams[0],o=i.getConnection(t,n);o.type===w.Media&&this._addStreamToMediaConnection(r,o)}}cleanup(){eI.log("Cleaning up PeerConnection to "+this.connection.peer);let e=this.connection.peerConnection;if(!e)return;this.connection.peerConnection=null,e.onicecandidate=e.oniceconnectionstatechange=e.ondatachannel=e.ontrack=()=>{};let t="closed"!==e.signalingState,n=!1,r=this.connection.dataChannel;r&&(n=!!r.readyState&&"closed"!==r.readyState),(t||n)&&e.close()}async _collectForRetry(pc,description){
+},e.oniceconnectionstatechange=()=>{switch(e.iceConnectionState){case"failed":eI.log("iceConnectionState is failed, closing connections to "+t),this.connection.emitError(D.NegotiationFailed,"Negotiation of connection to "+t+" failed."),this.connection.close();break;case"closed":eI.log("iceConnectionState is closed, closing connections to "+t),this.connection.emitError(D.ConnectionClosed,"Connection to "+t+" closed."),this.connection.close();break;case"disconnected":eI.log("iceConnectionState changed to disconnected on the connection with "+t);break;case"completed":e.onicecandidate=()=>{}}this.connection.emit("iceStateChanged",e.iceConnectionState)},eI.log("Listening for data channel"),e.ondatachannel=e=>{eI.log("Received data channel");let r=e.channel;i.getConnection(t,n)?._initializeDataChannel(r)},eI.log("Listening for remote stream"),e.ontrack=e=>{eI.log("Received remote stream");let r=e.streams[0],o=i.getConnection(t,n);o.type===w.Media&&this._addStreamToMediaConnection(r,o)}}cleanup(){eI.log("Cleaning up PeerConnection to "+this.connection.peer);let e=this.connection.peerConnection;if(!e)return;this.connection.peerConnection=null,e.onicecandidate=e.oniceconnectionstatechange=e.ondatachannel=e.ontrack=()=>{};let t="closed"!==e.signalingState,n=!1,r=this.connection.dataChannel;r&&(n=!!r.readyState&&"closed"!==r.readyState),(t||n)&&e.close()}async _collectForRetry(pc,description){
  if(!this.iceBatch)return description;
  if(pc.iceGatheringState!=='complete')await new Promise(done=>{
   const finish=()=>{clearTimeout(timer);pc.removeEventListener('icegatheringstatechange',check);done()};
@@ -1119,7 +1119,7 @@ function addViewer(s,c){
  s.viewers.add(c);
  const remove=()=>s.viewers.delete(c);
  c.on('close',remove);c.on('error',remove);
- c.on('open',()=>{if(room===s)publish(s,true)});
+ if(c.open)publish(s,true);else c.on('open',()=>{if(room===s)publish(s,true)});
 }
 
 const randomCode=()=>Array.from(crypto.getRandomValues(new Uint8Array(12)),b=>b.toString(16).padStart(2,'0')).join('');
@@ -1220,6 +1220,7 @@ function status(){
 function releaseId(msg=''){
  const s=room;room=null;clearWarm();if(!started)watching=false;
  $('go').disabled=$('code').disabled=false;$('cancel').hidden=true;$('relay').hidden=false;
+ s?.stopRaces?.();
  clearInterval(s?.iceTimer);
  $('iceReport').textContent='';note(msg);
  if(!started)$('netState').textContent='';
@@ -1383,15 +1384,102 @@ function joinRoom(code,guest=false,until=Date.now()+120000,tries=0,saved=null,pr
    if(!p.open)s.watch=setTimeout(()=>{if(live()&&!p.open){p.disconnect();retrySignal()}},15000);
   },delayFor(s.signal++));
  }
- function dial(){
-  if(!live()||!guest||s.link||s.switching||!p.open||over)return;
-  clearTimeout(s.dialTimer);s.dialTimer=null;
-  // After ack the host may have started even if its first state packet was lost.
-  const metadata={sid:started?s.sid:'',pendingSid:started?'':s.sid,version:2,watch:watching,batchIce:s.dial%2===1};
-  try{attach(p.connect(id,{reliable:true,metadata}))}
-  catch{if(!started)note('WebRTC 연결을 다시 시도하는 중…');schedule()}
- }
  const attemptLimit=5000;
+ let attemptNumber=0;
+ // One guest attempt uses two PeerJS connections. Only the host elects a channel.
+ const races=new Map(),finished=new Set();
+ function disposeRace(group,keep=null){
+  if(races.get(group.key)!==group)return;
+  races.delete(group.key);
+  clearTimeout(group.timer);clearInterval(group.progress);
+  if(!guest){
+   finished.add(group.key);
+   if(finished.size>128)finished.delete(finished.values().next().value);
+  }
+  for(const c of group.channels){
+   if(c!==keep)c.close();
+  }
+  group.channels.clear();
+ }
+ s.stopRaces=()=>{for(const group of races.values())disposeRace(group)};
+ function reportRace(group){
+  if(started||s.link||!live()||races.get(group.key)!==group)return;
+  const lines=[];
+  for(const c of group.channels){
+   const pc=c.peerConnection;
+   const stage=c.open?'시작 신호 대기':pc?.remoteDescription?'ICE':'SDP';
+   const mode=c.metadata?.batchIce?'일괄':'순차';
+   lines.push(mode+' '+stage+' (내 경로 '+iceSummary(pc?.localDescription)+' / 상대 '+iceSummary(pc?.remoteDescription)+')');
+  }
+  const elapsed=Math.floor((performance.now()-group.start)/1000);
+  note('상대와 연결 중… '+(group.attempt+'번째 시도 · ')+elapsed+'초 / 5초');
+  $('iceReport').textContent=lines.join(' · ')+(group.errors.size?' · ICE 오류 '+[...group.errors].join(', '):'');
+ }
+ function newRace(key,attempt,peer){
+  const group={key,attempt,peer,start:performance.now(),channels:new Set(),errors:new Set()};
+  races.set(key,group);
+  group.timer=setTimeout(()=>{
+   if(races.get(key)!==group)return;
+   disposeRace(group);
+   if(!live()||s.link||over)return;
+   if(guest)schedule(0);
+   if(!started&&!races.size)note(guest?'두 경로로 다시 연결 중…':'상대의 재연결을 기다리는 중…');
+  },attemptLimit);
+  if(!started)group.progress=setInterval(()=>reportRace(group),1000);
+  return group;
+ }
+ function compete(group,c){
+  group.channels.add(c);
+  const pending=()=>live()&&!over&&races.get(group.key)===group&&group.channels.has(c);
+  const failed=()=>{
+   if(!pending())return;
+   group.channels.delete(c);c.close();
+   if(guest&&!group.channels.size&&!group.launching){
+    disposeRace(group);
+    schedule(Math.max(0,attemptLimit-(performance.now()-group.start)));
+   }
+  };
+  c.on('close',failed);c.on('error',failed);
+  const pc=c.peerConnection;
+  pc?.addEventListener('icecandidateerror',e=>{if(pending()&&e.errorCode)group.errors.add(e.errorCode)});
+  pc?.addEventListener('connectionstatechange',()=>{if(pc.connectionState==='failed')failed()});
+  if(guest){
+   // An open event alone cannot decide the guest's winner. The peer may see
+   // these events in the opposite order. Wait for the host's first packet.
+   let first;
+   function accept(m){
+    if(!pending())return;
+    if(['hello','view','waiting','clock'].includes(m?.kind))first??=m;
+    if(!first||!c.open)return;
+    c.off('data',accept);
+    disposeRace(group,c);
+    attach(c,group.start,first);
+   }
+   c.on('data',accept);c.on('open',()=>accept());
+  }else{
+   const win=()=>{
+    if(!pending())return;
+    disposeRace(group,c);
+    route(c,group.start);
+   };
+   c.on('open',win);if(c.open)win();
+  }
+  reportRace(group);
+ }
+ function dial(){
+  if(!live()||!guest||s.link||races.size||s.switching||!p.open||over)return;
+  clearTimeout(s.dialTimer);s.dialTimer=null;
+  const raceId=randomCode();
+  const group=newRace(raceId,++attemptNumber,id);
+  if(s.connectStart==null)s.connectStart=group.start;
+  group.launching=true;
+  for(const batchIce of [false,true]){
+   const metadata={sid:started?s.sid:'',pendingSid:started?'':s.sid,version:2,watch:watching,raceId,batchIce,attempt:attemptNumber};
+   try{const c=p.connect(id,{reliable:true,metadata});if(c)compete(group,c)}catch{}
+  }
+  group.launching=false;
+  if(!group.channels.size){disposeRace(group);schedule()}
+ }
  function schedule(maxWait=Infinity){
   if(!live()||!guest||s.switching||s.dialTimer||over)return;
   s.dialTimer=setTimeout(()=>{s.dialTimer=null;dial()},Math.min(maxWait,delayFor(s.dial++)));
@@ -1414,22 +1502,23 @@ function joinRoom(code,guest=false,until=Date.now()+120000,tries=0,saved=null,pr
  function ready(){
   clearInterval(s.iceTimer);
   if(!s.ready&&s.connectStart!=null){
-   s.connectInfo=' · '+s.iceTries+'회 시도 · '+((performance.now()-s.connectStart)/1000).toFixed(1)+'초';
+   s.connectInfo=' · '+(s.link?.metadata?.batchIce?'일괄':'순차')+' · '+s.iceTries+'회 시도 · '+((performance.now()-s.connectStart)/1000).toFixed(1)+'초';
    s.connectStart=null;
   }
-  s.confirmed=true;s.ready=true;s.pending=false;s.deadline=0;s.dial=0;s.last=Date.now();
+  s.confirmed=true;s.ready=true;s.pending=false;s.deadline=0;s.dial=0;attemptNumber=0;s.last=Date.now();
   clearTimeout(s.helloTimer);clearTimeout(s.linkTimer);lt=Date.now();status();
  }
- function attach(conn){
+ function attach(conn,attemptStart=performance.now(),firstPacket){
   if(!live()||s.link||over){conn.close();return}
   s.link=conn;
-  if(s.connectStart==null){s.connectStart=performance.now();s.iceTries=0}
-  s.iceTries++;
-  const attemptStart=s.attemptStart=performance.now(),iceErrors=new Set();
+  if(s.connectStart==null){s.connectStart=attemptStart;s.iceTries=0}
+  s.iceTries=guest?attemptNumber:Number.isSafeInteger(conn.metadata?.attempt)?conn.metadata.attempt:(s.iceTries||0)+1;
+  s.attemptStart=attemptStart;
+  const iceErrors=new Set();
   if(!started)note('상대와 연결 중…');
   const active=()=>live()&&s.link===conn;
   const lost=()=>{if(active())s.drop()};
-  s.linkTimer=setTimeout(lost,attemptLimit);
+  s.linkTimer=setTimeout(lost,Math.max(0,attemptLimit-(performance.now()-attemptStart)));
   conn.on('close',lost);conn.on('error',lost);
   const pc=conn.peerConnection;
   pc?.addEventListener('connectionstatechange',()=>{if(pc.connectionState==='failed')lost()});
@@ -1456,14 +1545,14 @@ function joinRoom(code,guest=false,until=Date.now()+120000,tries=0,saved=null,pr
    if(!active()||s.ready||!conn.open)return;
    if(send({kind:'hello'}))s.helloTimer=setTimeout(hello,1200);
   }
-  conn.on('open',()=>{
+  function opened(){
    if(!active())return;
    progress();
    if(guest)return;
    if(!s.sid){s.sid=randomCode();s.opponent=conn.peer}
    hello();
-  });
-  conn.on('data',m=>{
+  }
+  function receive(m){
    if(!active()||!m||over)return;
    if(guest&&(watching||(!started&&!s.sid))&&['view','clock','waiting'].includes(m.kind)){
     watching=true;clearInterval(s.iceTimer);clearTimeout(s.linkTimer);s.last=Date.now();
@@ -1514,11 +1603,30 @@ function joinRoom(code,guest=false,until=Date.now()+120000,tries=0,saved=null,pr
      (m.rev===s.rev-1&&m.d?.k==='pick'&&ST.opening?.chosen.w&&acceptsPick('b',m.d.id)))commit(m.d,'b');else syncState();
    }else if(guest&&m.kind==='tick'&&!queued(s)&&m.rev===s.rev){T=m.T;draw()}
    else if(guest&&m.kind==='hint'){hint=m.move;draw()}
-  });
+  }
+  conn.on('data',receive);
+  if(conn.open)opened();else conn.on('open',opened);
+  if(firstPacket)receive(firstPacket);
  }
  p.on('connection',conn=>{
   const meta=conn.metadata;
   if(!live()||guest||over||meta?.version!==2){conn.close();return}
+  if(!meta.raceId)return route(conn,performance.now());
+  if(!/^[a-f0-9]{24}$/.test(meta.raceId)){conn.close();return}
+  const key=conn.peer+':'+meta.raceId;
+  if(finished.has(key)){conn.close();return}
+  const attempt=Number.isSafeInteger(meta.attempt)&&meta.attempt>0?meta.attempt:1;
+  for(const previous of races.values()){
+   if(previous.peer!==conn.peer||previous.key===key)continue;
+   if(previous.attempt>=attempt){conn.close();return}
+   disposeRace(previous);
+  }
+  const group=races.get(key)||newRace(key,attempt,conn.peer);
+  if(group.channels.size>=2){conn.close();return}
+  compete(group,conn);
+ });
+ function route(conn,at){
+  const meta=conn.metadata;
   // The guest can retry before the old channel opens or reports failure.
   const opponent=s.link?.peer||s.opponent;
   if(meta.sid===''&&(meta.watch||(opponent&&opponent!==conn.peer))){
@@ -1528,8 +1636,8 @@ function joinRoom(code,guest=false,until=Date.now()+120000,tries=0,saved=null,pr
    conn.close();return;
   }
   if(s.link)s.drop();
-  attach(conn);
- });
+  attach(conn,at);
+ }
  function onOpen(){
   if(!live()||s.switching)return;
   discardGuest(s);
@@ -1559,6 +1667,8 @@ function joinRoom(code,guest=false,until=Date.now()+120000,tries=0,saved=null,pr
    releaseId();joinRoom(code,true,until,tries,null,next);return;
   }
   if(guest&&e.type==='peer-unavailable'){
+   if(s.link?.open)return;
+   s.stopRaces();
    if(watching&&!started)return stop('관전할 방을 찾지 못했습니다.');
    if(!started)return retryHost();
    s.drop();schedule();return;
