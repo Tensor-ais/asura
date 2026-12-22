@@ -1159,7 +1159,12 @@ function click(r,c,right){if(watching||over||!canPlay())return;const q=B[r][c];
  if(sel&&tg.some(t=>t[0]==r&&t[1]==c)){do_({k:'mv',a:sel[0],b:sel[1],y:r,x:c});return}
  if(q&&q.c==turn&&(!chain||q.i==chain)){sel=[r,c];tg=gen(r,c)}else{sel=null;tg=[]}
  draw()}
-function start(){let h0=2166136261;for(const ch of String(window._code||Date.now()))h0=Math.imul(h0^ch.charCodeAt(0),16777619);rs=h0>>>0||1;init();started=1;$('lobby').hidden=1;$('game').hidden=0;$('ma').textContent=(local||watching)?'⚪ 백 증강 설명':'내 증강 설명';$('oa').textContent=(local||watching)?'⚫ 흑 증강 설명':'상대 증강 설명';draw()}
+function prepareBoard(seed){
+ let h0=2166136261;
+ for(const ch of String(seed))h0=Math.imul(h0^ch.charCodeAt(0),16777619);
+ rs=h0>>>0||1;init();
+}
+function start(){prepareBoard(window._code||Date.now());started=1;$('lobby').hidden=1;$('game').hidden=0;$('ma').textContent=(local||watching)?'⚪ 백 증강 설명':'내 증강 설명';$('oa').textContent=(local||watching)?'⚫ 흑 증강 설명':'상대 증강 설명';draw()}
 addEventListener('keydown',e=>{if(watching||!started||over)return;const k=e.key.toLowerCase();
  if(k=='s'&&chain&&mine(turn))do_({k:'sn',c:turn});
  if(k=='d'){const c=local?turn:me;if(A[c].has('hb')&&phase=='play'){ui.mode=ui.mode=='hb'?0:'hb';ui.c=c;draw()}}});
@@ -1304,29 +1309,33 @@ function openLobby(){
  }catch{}
 }
 
+const SIGNAL_MS=10000, ICE_MS=5000, HANDSHAKE_MS=3000, IDLE_MS=15000, RESUME_MS=120000;
 function status(){
  const s=room;if(!s)return;
  const label='방 '+s.code+(watching?' · 관전':started?(s.guest?' · 흑':' · 백'):'');
- const offline=!s.peer?.open;
+ const offline=s.signalOffline||!s.peer?.open;
  const remaining=Math.max(0,Math.ceil((s.deadline-Date.now())/1000));
  $('netState').textContent=label+' · '+(over?'종료':started?
    (s.ready?(offline?'대국 진행 중 · 재연결 중':'연결됨'+(s.connectInfo||'')):'재연결 중 '+remaining+'초'+(watching?'':s.finalMove?' · 결과 전송 대기':phase!=='play'?'':turn===me?' · 내 차례입니다. 수를 둘 수 있어요.':' · 상대 차례')):
-   (offline?'방 서버 연결 중':s.guest?'참가자 · 입장 중':'방장 · 대기 중'));
+   (offline?(s.opened?'방 서버 재연결 중':'방 서버 연결 중'):s.guest?'참가자 · 입장 중':'방장 · 대기 중'));
 }
 function releaseId(msg=''){
  const s=room;room=null;if(!started)watching=false;
  $('go').disabled=$('code').disabled=false;$('cancel').hidden=true;$('relay').hidden=false;
  s?.stopRaces?.();
- clearInterval(s?.iceTimer);
+
  $('iceReport').textContent='';note(msg);
  if(!started)$('netState').textContent='';
  if(!s)return;
- clearTimeout(s.helloTimer);clearTimeout(s.signalTimer);clearTimeout(s.dialTimer);clearTimeout(s.watch);clearTimeout(s.linkTimer);
+ clearTimeout(s.signalTimer);clearTimeout(s.dialTimer);clearTimeout(s.watch);
  if(s.peer&&!s.peer.destroyed)s.peer.destroy();
 }
 $('cancel').onclick=()=>{if(!started)releaseId('대기를 취소했습니다.')};
 addEventListener('pagehide',()=>{checkpoint();releaseId()});
-addEventListener('visibilitychange',()=>{if(document.hidden)checkpoint()});
+addEventListener('visibilitychange',()=>{
+ if(document.hidden){checkpoint();return}
+ if(room?.ready)room.wakeAt=Date.now();
+});
 addEventListener('pageshow',e=>{if(e.persisted&&started&&!local&&!over){location.reload()}});
 function snapshot(){
  return JSON.stringify({B,T,S,cnt,turn,phase,pickQ,opts,stage,over,done2,res,kd,CD,ST,duel,peace,skip,chain,mark2,dzId,dzI,dzSel,grabbed,rs,NID,
@@ -1346,11 +1355,10 @@ function send(data){
  if(!s?.link?.open)return false;
  try{s.link.send({...data,sid:s.sid});return true}catch{ s.drop();return false }
 }
-async function syncState(rejected=false){
- const s=room,link=s.link,packet={kind:'state',rev:s.rev,state:snapshot(),rejected};
- if(over){publish(s,true);send(packet);return}
- await checkpoint();
- if(room===s&&!over){publish(s,true);if(link===s.link)send(packet)}
+function syncState(rejected=false){
+ const s=room;
+ send({kind:'state',rev:s.rev,state:snapshot(),rejected});
+ if(room===s){publish(s,true);void checkpoint()}
 }
 function commit(d,c,replay=false){
  if(!d||over||!room||(!room.ready&&!(c==='w'&&canPlay()&&['mv','sn','grab'].includes(d.k))))return;
@@ -1408,7 +1416,7 @@ function iceSummary(desc){
  }
  return [...types].join('+')||'없음';
 }
-function joinRoom(code,guest=false,until=Date.now()+120000,tries=0,saved=null){
+function joinRoom(code,guest=false,until=Date.now()+RESUME_MS,tries=0,saved=null,probe=false){
  const id='chessasura-'+code;
  $('iceReport').textContent='';
  const s=room={code,guest,moves:[],viewers:new Set(),viewId:randomCode(),deadline:until,ready:false,rev:0,sid:'',dial:0,signal:0,tries};
@@ -1435,7 +1443,7 @@ function joinRoom(code,guest=false,until=Date.now()+120000,tries=0,saved=null){
  function tryParticipant(reason){
   if(!live()||guest||started||saved||s.opened||Date.now()>=until)return false;
   releaseId();
-  joinRoom(code,true,until,tries);
+  joinRoom(code,true,until,tries,null,true);
   if(room?.guest&&!room.opened)note('기존 방에 참가하는 중… ('+reason+')');
   return true;
  }
@@ -1454,18 +1462,21 @@ function joinRoom(code,guest=false,until=Date.now()+120000,tries=0,saved=null){
  function retrySignal(){
   if(!live()||s.switching||s.signalTimer||over)return;
   clearTimeout(s.watch);
+  s.signalOffline=true;
+  if(!started)note('방 서버에 다시 연결 중…');
   if(!s.signalSince)s.signalSince=Date.now();
   status();
   s.signalTimer=setTimeout(()=>{
    s.signalTimer=null;
-   if(!live()||p.open||s.switching)return;
+   if(!live()||s.switching)return;
+   if(p.open){s.signalOffline=false;status();return}
    if(p.destroyed)return stop('다시 연결하지 못했습니다.');
-   if(!started&&Date.now()-s.signalSince>=120000)return stop('방 연결 시간이 초과됐습니다.');
+   if(!started&&Date.now()-s.signalSince>=RESUME_MS)return stop('방 연결 시간이 초과됐습니다.');
    try{if(p.disconnected)p.reconnect()}catch{}
-   if(!p.open)s.watch=setTimeout(()=>{if(live()&&!p.open){p.disconnect();retrySignal()}},15000);
+   if(!p.open)s.watch=setTimeout(()=>{if(live()&&!p.open){p.disconnect();retrySignal()}},SIGNAL_MS);
   },delayFor(s.signal++));
  }
- const attemptLimit=5000;
+ let reserved=null;
  let attemptNumber=0;
  // One guest attempt uses two PeerJS connections. Only the host elects a channel.
  const races=new Map(),finished=new Set();
@@ -1473,6 +1484,11 @@ function joinRoom(code,guest=false,until=Date.now()+120000,tries=0,saved=null){
   if(races.get(group.key)!==group)return;
   races.delete(group.key);
   clearTimeout(group.timer);clearInterval(group.progress);
+  if(reserved===group)reserved=null;
+  for(const timer of group.handshakes.values())clearTimeout(timer);
+  group.handshakes.clear();
+  for(const timer of group.retries.values())clearTimeout(timer);
+  group.retries.clear();
   if(!guest){
    finished.add(group.key);
    if(finished.size>128)finished.delete(finished.values().next().value);
@@ -1484,71 +1500,142 @@ function joinRoom(code,guest=false,until=Date.now()+120000,tries=0,saved=null){
  }
  s.stopRaces=()=>{for(const group of races.values())disposeRace(group)};
  function reportRace(group){
-  if(started||s.link||!live()||races.get(group.key)!==group)return;
+  if(started||s.link||!live()||s.signalOffline||races.get(group.key)!==group)return;
   const lines=[];
   for(const c of group.channels){
    const pc=c.peerConnection;
-   const stage=c.open?'시작 신호 대기':pc?.remoteDescription?'ICE':'SDP';
+   const stage=c.open?'대국 확인 중':pc?.remoteDescription?'ICE':'SDP';
    const mode=c.metadata?.reverse?'방장 발신':c.metadata?.batchIce?'일괄':'순차';
    lines.push(mode+' '+stage+' (내 경로 '+iceSummary(pc?.localDescription)+' / 상대 '+iceSummary(pc?.remoteDescription)+')');
   }
   const elapsed=Math.floor((performance.now()-group.start)/1000);
-  note('상대와 연결 중… '+(group.attempt+'번째 시도 · ')+elapsed+'초 / 5초');
+  note(group.handshakes.size?'대국 시작 확인 중… (채널별 최대 3초)':
+   '상대와 연결 중… '+group.attempt+'번째 시도 · '+elapsed+'초 / 5초');
   $('iceReport').textContent=lines.join(' · ')+(group.errors.size?' · ICE 오류 '+[...group.errors].join(', '):'');
  }
+ function expireGroup(group){
+  if(races.get(group.key)!==group)return;
+  disposeRace(group);
+  if(!live()||s.link||over)return;
+  if(guest){
+   // Only an ambiguous initial registration may need a second room lookup.
+   if(probe&&!started&&!s.sid&&group.unavailable&&!group.hadOpen&&p.open)return retryHost();
+   schedule(0);
+  }
+  if(!started&&!s.signalOffline&&!races.size)note(guest?'통신 경로를 다시 확인하는 중…':'상대의 재연결을 기다리는 중…');
+ }
  function newRace(key,attempt,peer){
-  const group={key,attempt,peer,start:performance.now(),channels:new Set(),errors:new Set()};
+  const group={key,attempt,peer,start:performance.now(),channels:new Set(),errors:new Set(),
+   handshakes:new Map(),retries:new Map()};
   races.set(key,group);
   group.timer=setTimeout(()=>{
    if(races.get(key)!==group)return;
-   disposeRace(group);
-   if(!live()||s.link||over)return;
-   if(guest)schedule(0);
-   if(!started&&!races.size)note(guest?'통신 경로를 다시 확인하는 중…':'상대의 재연결을 기다리는 중…');
-  },attemptLimit);
+   group.expired=true;
+   // ICE has its own deadline. Open channels keep their full handshake budget.
+   for(const c of [...group.channels]){
+    if(group.handshakes.has(c))continue;
+    group.channels.delete(c);c.close();
+   }
+   if(!group.handshakes.size)expireGroup(group);
+  },ICE_MS);
   if(!started)group.progress=setInterval(()=>reportRace(group),1000);
   return group;
+ }
+ function guestAck(sid){
+  return {kind:'ack',sid,rev:s.rev,backup:started&&!queued(s)?snapshot():null,
+   moves:s.moves.map(({rev,d,at,left})=>({rev,d,left,age:Date.now()-at}))};
  }
  function compete(group,c,request=c.metadata){
   group.channels.add(c);
   const pending=()=>live()&&!over&&races.get(group.key)===group&&group.channels.has(c);
-  const failed=()=>{
+  const fail=()=>{
    if(!pending())return;
-   group.channels.delete(c);c.close();
-   if(guest&&!group.channels.size&&!group.launching&&!group.awaitReverse){
-    disposeRace(group);
-    schedule(Math.max(0,attemptLimit-(performance.now()-group.start)));
-   }
+   group.channels.delete(c);
+   clearTimeout(group.handshakes.get(c));group.handshakes.delete(c);
+   clearTimeout(group.retries.get(c));group.retries.delete(c);
+   c.close();
+   if(group.expired&&!group.handshakes.size)expireGroup(group);
   };
-  c.on('close',failed);c.on('error',failed);
+  c.on('close',fail);c.on('error',fail);
   const pc=c.peerConnection;
-  pc?.addEventListener('icecandidateerror',e=>{if(pending()&&e.errorCode){
+  pc?.addEventListener('icecandidateerror',e=>{
+   if(!pending()||!e.errorCode)return;
    const kind=/^turns?:/i.test(e.url||'')?'TURN':'STUN';
    group.errors.add(kind+' '+e.errorCode);
-  }});
-  pc?.addEventListener('connectionstatechange',()=>{if(pc.connectionState==='failed')failed()});
-  if(guest){
-   // An open event alone cannot decide the guest's winner. The peer may see
-   // these events in the opposite order. Wait for the host's first packet.
-   let first;
-   function accept(m){
-    if(!pending())return;
-    if(['hello','view','waiting','clock'].includes(m?.kind))first??=m;
-    if(!first||!c.open)return;
-    c.off('data',accept);
-    disposeRace(group,c);
-    attach(c,group.start,first);
-   }
-   c.on('data',accept);c.on('open',()=>accept());
-  }else{
-   const win=()=>{
-    if(!pending())return;
-    disposeRace(group,c);
-    route(c,group.start,request);
-   };
-   c.on('open',win);if(c.open)win();
+  });
+  pc?.addEventListener('connectionstatechange',()=>{if(pc.connectionState==='failed')fail()});
+  let early,ack,sid;
+  function transmit(packet){
+   if(!pending()||!c.open)return;
+   try{c.send(packet)}catch{fail()}
   }
-  reportRace(group);
+  function select(packet){
+   if(!pending())return;
+   c.off('data',handshake);
+   disposeRace(group,c);
+   if(!guest){s.sid=sid;s.opponent=c.peer}
+   attach(c,group.start,packet);
+  }
+  function hello(){
+   if(!pending()||ack)return;
+   transmit({kind:'hello',sid});
+   if(pending()&&!ack)group.retries.set(c,setTimeout(hello,1000));
+  }
+  function handshake(m){
+   if(!pending()||!m)return;
+   if(!group.handshakes.has(c)){early??=m;return}
+   if(guest){
+    if((watching||!started)&&['view','waiting'].includes(m.kind)){
+     if(!started)s.sid='';
+     select(m);return;
+    }
+    if(watching)return;
+    if(m.kind==='hello'){
+     if(typeof m.sid!=='string'||!m.sid||(started&&s.sid!==m.sid))return fail();
+     sid=m.sid;s.sid=sid;transmit(guestAck(sid));return;
+    }
+    if(!sid||m.sid!==sid||typeof m.state!=='string')return;
+    if(m.kind==='state-check'){
+     try{
+      const state=JSON.parse(m.state);
+      if(state.B?.length!==8||!state.T||!state.ST)return fail();
+     }catch{return fail()}
+     transmit({kind:'state-ok',sid});return;
+    }
+    if(m.kind==='state'&&Number.isSafeInteger(m.rev)&&m.rev>=s.rev)select(m);
+    return;
+   }
+   if(m.sid!==sid)return;
+   if(m.kind==='ack'){
+    ack=m;
+    clearTimeout(group.retries.get(c));
+    // Compatibility with clients that only understand hello / ack / state.
+    if(!request.confirmState)return select(ack);
+    if(!started&&!group.initialState){
+     prepareBoard(sid);group.initialState=snapshot();
+    }
+    transmit({kind:'state-check',sid,state:started?snapshot():group.initialState});
+   }else if(m.kind==='state-ok'&&ack)select(ack);
+  }
+  function opened(){
+   if(!pending()||group.handshakes.has(c))return;
+   group.hadOpen=true;
+   group.handshakes.set(c,setTimeout(fail,HANDSHAKE_MS));
+   if(!guest){
+    const opponent=s.opponent||reserved?.peer;
+    if(request.sid===''&&(request.watch||(opponent&&opponent!==c.peer))){
+     disposeRace(group,c);addViewer(s,c);return;
+    }
+    if(started?(s.opponent!==c.peer||(request.sid||request.pendingSid)!==s.sid):request.sid!=='')return fail();
+    if(!started)reserved=group;
+    sid=group.sid??=(s.sid||randomCode());
+    hello();
+   }
+   if(early)handshake(early);
+   reportRace(group);
+  }
+  c.on('data',handshake);c.on('open',opened);
+  if(c.open)opened();else reportRace(group);
  }
  function dial(){
   if(!live()||!guest||s.link||races.size||s.switching||!p.open||over)return;
@@ -1556,13 +1643,11 @@ function joinRoom(code,guest=false,until=Date.now()+120000,tries=0,saved=null){
   const raceId=randomCode();
   const group=newRace(raceId,++attemptNumber,id);
   if(s.connectStart==null)s.connectStart=group.start;
-  group.awaitReverse=true;group.launching=true;
   for(const batchIce of [false,true]){
-   const metadata={reverseCapable:true,sid:started?s.sid:'',pendingSid:started?'':s.sid,version:2,watch:watching,raceId,batchIce,attempt:attemptNumber};
-   try{const c=p.connect(id,{reliable:true,metadata});if(c)compete(group,c)}catch{}
+   const metadata={confirmState:true,reverseCapable:true,sid:started?s.sid:'',pendingSid:started?'':s.sid,version:2,watch:watching,raceId,batchIce,attempt:attemptNumber};
+   try{const c=p.connect(id,{reliable:true,metadata});if(c)compete(group,c)}catch{group.errors.add('연결 생성 실패')}
   }
-  group.launching=false;
-  if(!group.channels.size){disposeRace(group);schedule()}
+  if(!group.channels.size){disposeRace(group);schedule(ICE_MS)}
  }
  function schedule(maxWait=Infinity){
   if(!live()||!guest||s.switching||s.dialTimer||over)return;
@@ -1570,76 +1655,40 @@ function joinRoom(code,guest=false,until=Date.now()+120000,tries=0,saved=null){
  }
  s.drop=()=>{
   if(!live()||!s.link)return;
-  clearTimeout(s.helloTimer);
-  clearInterval(s.iceTimer);
-  // Include any retry delay in the same five-second setup window.
-  const maxWait=s.ready||s.attemptStart==null?Infinity:Math.max(0,attemptLimit-(performance.now()-s.attemptStart));
+  const wasReady=s.ready;
   const old=s.link;s.link=null;s.pending=false;s.ready=false;
   if(queued(s))s.moves[0].sent=false;
-  clearTimeout(s.linkTimer);
-  if(started&&!s.deadline)s.deadline=Date.now()+120000;
+  if(started&&!s.deadline)s.deadline=Date.now()+RESUME_MS;
   if(!started&&!guest){s.sid='';s.opponent=null}
   checkpoint();old.close();status();
-  if(guest)schedule(maxWait);
-  if(!started)note('WebRTC 연결 재시도 중… 계속 실패하면 대기를 취소하고 다른 네트워크나 TURN 설정을 사용해 보세요.');
+  if(guest)schedule(wasReady?1000:0);
+  if(!started&&!s.signalOffline)note('WebRTC 연결 재시도 중… 계속 실패하면 대기를 취소하고 다른 네트워크나 TURN 설정을 사용해 보세요.');
  };
  function ready(){
-  clearInterval(s.iceTimer);
   if(!s.ready&&s.connectStart!=null){
    s.connectInfo=' · '+(s.link?.metadata?.reverse?'방장 발신':s.link?.metadata?.batchIce?'일괄':'순차')+' · '+s.iceTries+'회 시도 · '+((performance.now()-s.connectStart)/1000).toFixed(1)+'초';
    s.connectStart=null;
   }
   s.confirmed=true;s.ready=true;s.pending=false;s.deadline=0;s.dial=0;attemptNumber=0;s.last=Date.now();
-  clearTimeout(s.helloTimer);clearTimeout(s.linkTimer);lt=Date.now();status();
+  s.wakeAt=0;s.pollAt=s.last;lt=Date.now();status();
  }
- function attach(conn,attemptStart=performance.now(),firstPacket){
-  if(!live()||s.link||over){conn.close();return}
-  s.link=conn;
-  if(s.connectStart==null){s.connectStart=attemptStart;s.iceTries=0}
-  s.iceTries=guest?attemptNumber:Number.isSafeInteger(conn.metadata?.attempt)?conn.metadata.attempt:(s.iceTries||0)+1;
-  s.attemptStart=attemptStart;
-  const iceErrors=new Set();
-  if(!started)note('상대와 연결 중…');
+ function attach(conn,attemptStart,firstPacket){
+  if(!live()||over){conn.close();return}
+  // Replace a live channel only after the new one has passed its handshake.
+  const previous=s.link;
+  s.link=conn;s.ready=false;
+  if(previous&&previous!==conn)previous.close();
+  if(s.connectStart==null)s.connectStart=attemptStart;
+  s.iceTries=guest?attemptNumber:conn.metadata?.attempt||1;
   const active=()=>live()&&s.link===conn;
   const lost=()=>{if(active())s.drop()};
-  s.linkTimer=setTimeout(lost,Math.max(0,attemptLimit-(performance.now()-attemptStart)));
   conn.on('close',lost);conn.on('error',lost);
   const pc=conn.peerConnection;
   pc?.addEventListener('connectionstatechange',()=>{if(pc.connectionState==='failed')lost()});
-  function progress(){
-   if(started||!active()||s.ready)return;
-   const stage=conn.open?'대국 시작 확인 중':
-    ['connected','completed'].includes(pc?.iceConnectionState)?'데이터 채널 여는 중':
-    pc?.remoteDescription?'통신 경로 확인 중 (ICE)':'접속 정보 교환 중 (SDP)';
-   const elapsed=Math.floor((performance.now()-attemptStart)/1000);
-   note('상대와 연결 중… '+stage+' · '+s.iceTries+'번째 시도 '+elapsed+'초');
-   if(pc){
-    const codes=[...iceErrors].join(', ');
-    $('iceReport').textContent='내 경로 '+iceSummary(pc.localDescription)+' / 상대 경로 '+iceSummary(pc.remoteDescription)
-     +(conn.metadata?.batchIce?' · 일괄 전송':'')+(codes?' · ICE 오류 '+codes:'');
-   }
-  }
-  pc?.addEventListener('icecandidateerror',e=>{if(e.errorCode)iceErrors.add(e.errorCode);progress()});
-  pc?.addEventListener('icecandidate',progress);
-  if(!started)s.iceTimer=setInterval(progress,1000);
-  pc?.addEventListener('signalingstatechange',progress);
-  pc?.addEventListener('iceconnectionstatechange',progress);
-  progress();
-  function hello(){
-   if(!active()||s.ready||!conn.open)return;
-   if(send({kind:'hello'}))s.helloTimer=setTimeout(hello,1200);
-  }
-  function opened(){
-   if(!active())return;
-   progress();
-   if(guest)return;
-   if(!s.sid){s.sid=randomCode();s.opponent=conn.peer}
-   hello();
-  }
   function receive(m){
    if(!active()||!m||over)return;
    if(guest&&(watching||(!started&&!s.sid))&&['view','clock','waiting'].includes(m.kind)){
-    watching=true;clearInterval(s.iceTimer);clearTimeout(s.linkTimer);s.last=Date.now();
+    watching=true;s.last=Date.now();
     if(m.kind==='waiting'){note('대국 시작을 기다리는 중…');return}
     if(m.kind==='clock'){if(started&&s.rev===m.rev){T=m.T;draw()}return}
     if(s.match&&s.match!==m.match)return stop('대국이 종료됐습니다.');
@@ -1648,10 +1697,6 @@ function joinRoom(code,guest=false,until=Date.now()+120000,tries=0,saved=null){
     s.rev=m.rev;ready();restore(m.state);return;
    }
    if(watching||typeof m.sid!=='string')return;
-   if(guest&&m.kind==='hello'&&!s.ready){
-    if(started&&s.sid&&s.sid!==m.sid)return stop('상대가 다른 대국에 접속했습니다.');
-    s.sid=m.sid;send({kind:'ack',rev:s.rev,backup:started&&!queued(s)?snapshot():null,moves:s.moves.map(({rev,d,at,left})=>({rev,d,left,age:Date.now()-at}))});return;
-   }
    if(!s.sid||m.sid!==s.sid)return;
    s.last=Date.now();
    if(!guest&&m.kind==='ack'&&!s.ready){
@@ -1689,7 +1734,6 @@ function joinRoom(code,guest=false,until=Date.now()+120000,tries=0,saved=null){
    else if(guest&&m.kind==='hint'){hint=m.move;draw()}
   }
   conn.on('data',receive);
-  if(conn.open)opened();else conn.on('open',opened);
   if(firstPacket)receive(firstPacket);
  }
  p.on('connection',conn=>{
@@ -1697,14 +1741,14 @@ function joinRoom(code,guest=false,until=Date.now()+120000,tries=0,saved=null){
   if(!live()||over||meta?.version!==2){conn.close();return}
   if(guest){
    const active=races.get(meta.raceId);
-   if(conn.peer!==id||!active||meta.reverse!==true||active.reverseReceived||s.link){
+   if(conn.peer!==id||!active||active.expired||meta.reverse!==true||active.reverseReceived||s.link){
     conn.close();return;
    }
-   active.reverseReceived=true;active.awaitReverse=false;
+   active.reverseReceived=true;
    compete(active,conn);return;
   }
   if(meta.reverse){conn.close();return}
-  if(!meta.raceId)return route(conn,performance.now());
+  if(!meta.raceId){conn.close();return}
   if(!/^[a-f0-9]{24}$/.test(meta.raceId)){conn.close();return}
   const key=conn.peer+':'+meta.raceId;
   if(finished.has(key)){conn.close();return}
@@ -1715,7 +1759,7 @@ function joinRoom(code,guest=false,until=Date.now()+120000,tries=0,saved=null){
    disposeRace(previous);
   }
   const group=races.get(key)||newRace(key,attempt,conn.peer);
-  if([...group.channels].filter(c=>!c.metadata?.reverse).length>=2){conn.close();return}
+  if(group.expired||[...group.channels].filter(c=>!c.metadata?.reverse).length>=2){conn.close();return}
   compete(group,conn);
   // Start the return offer as soon as the first request identifies the guest.
   if(races.get(key)!==group||group.reverseStarted||!p.open||meta.reverseCapable!==true||meta.watch)return;
@@ -1729,24 +1773,12 @@ function joinRoom(code,guest=false,until=Date.now()+120000,tries=0,saved=null){
    if(back)compete(group,back,meta);
   }catch{} // The two guest offers remain active.
  });
- function route(conn,at,meta=conn.metadata){
-  // The guest can retry before the old channel opens or reports failure.
-  const opponent=s.link?.peer||s.opponent;
-  if(meta.sid===''&&(meta.watch||(opponent&&opponent!==conn.peer))){
-   addViewer(s,conn);return;
-  }
-  if(started?(s.opponent!==conn.peer||(meta.sid||meta.pendingSid)!==s.sid):meta.sid!==''){
-   conn.close();return;
-  }
-  if(s.link)s.drop();
-  attach(conn,at);
- }
  function onOpen(){
   if(!live()||s.switching)return;
-   clearTimeout(s.watch);clearTimeout(s.signalTimer);s.signalTimer=null;
-  s.opened=true;s.signal=0;s.signalSince=0;
+  clearTimeout(s.watch);clearTimeout(s.signalTimer);s.signalTimer=null;
+  s.opened=true;s.signalOffline=false;s.signal=0;s.signalSince=0;
   if(!guest&&!started){s.deadline=0;note('상대를 기다리는 중… (방 코드: '+code+')')}
-  status();dial();
+  status();for(const group of races.values())reportRace(group);dial();
  }
  p.on('open',onOpen);
  p.on('error',e=>{
@@ -1763,23 +1795,19 @@ function joinRoom(code,guest=false,until=Date.now()+120000,tries=0,saved=null){
   if(!s.opened&&takenError(e)){
    if(guest){
     // A temporary guest name collided. Never claim the room as host.
-    releaseId();joinRoom(code,true,until,tries+1);return;
+    releaseId();joinRoom(code,true,until,tries+1,null,probe);return;
    }
    releaseId();joinRoom(code,true,until,tries);return;
   }
-  if(guest&&e.type==='peer-unavailable'){
-   if(s.link?.open)return;
-   s.stopRaces();
-   if(watching&&!started)return stop('관전할 방을 찾지 못했습니다.');
-   if(!started)return retryHost();
-   s.drop();schedule();return;
-  }
-  if(e.type==='webrtc'){
-   // PeerJS also emits this for a single rejected ICE candidate. Don't tear down a working channel.
-   if(guest&&s.link&&!s.link.open&&!s.link.peerConnection?.localDescription)s.drop();
+  // PeerJS reports EXPIRE on the peer, without a reliable attempt ID.
+  // It must never cancel other channels or take over a room we know exists.
+  if(e.type==='peer-unavailable'||e.type==='webrtc'){
+   if(guest&&!s.link)for(const group of races.values()){
+    if(e.type==='peer-unavailable')group.unavailable=true;
+    group.errors.add(e.type==='peer-unavailable'?'방 응답 지연':'WebRTC 협상 오류');
+   }
    return;
   }
-  if(e.type==='peer-unavailable')return;
   if(e.type==='browser-incompatible')return stop('WebRTC를 사용할 수 없습니다. Chrome 또는 Safari에서 열어 주세요.');
   if(!s.opened){
    const reason=String(e?.type||'unknown').slice(0,48);
@@ -1789,16 +1817,19 @@ function joinRoom(code,guest=false,until=Date.now()+120000,tries=0,saved=null){
     s.switching=true;clearTimeout(s.watch);note('방 서버 등록 재시도 중… ('+reason+')');
     s.signalTimer=setTimeout(()=>{
      if(!live())return;
-     releaseId();joinRoom(code,guest,until,tries+1);
+     releaseId();joinRoom(code,guest,until,tries+1,null,probe);
     },delayFor(tries));return;
    }
    return stop('방 서버 등록 실패 ('+reason+') · 네트워크 연결을 확인해 주세요.');
   }
   retrySignal();
  });
- p.on('disconnected',retrySignal);
+ p.on('disconnected',()=>{
+  if(!live()||s.switching)return;
+  s.signalOffline=true;status();retrySignal();
+ });
  p.on('close',()=>{if(live()&&!s.switching)stop('방 서버 연결이 종료됐습니다.')});
- s.watch=setTimeout(()=>{if(live()&&!p.open){if(saved){releaseId();joinRoom(code,guest,until,tries+1,saved)}else if(!tryParticipant('방 서버 응답 지연'))stop('방 서버 응답 시간 초과')}},20000);
+ s.watch=setTimeout(()=>{if(live()&&!p.open){if(saved){releaseId();joinRoom(code,guest,until,tries+1,saved)}else if(!tryParticipant('방 서버 응답 지연'))stop('방 서버 응답 시간 초과')}},SIGNAL_MS);
  if(p.open)onOpen();else status();
 }
 setInterval(()=>{
@@ -1818,9 +1849,14 @@ setInterval(()=>{
  }
  if(!s.guest)publish(s);
  if(started&&s.ready){
-  if(watching){if(now-s.last>9000)s.drop();return}
+  // Give suspended tabs a chance to exchange fresh traffic before reconnecting.
+  const stalled=s.pollAt&&now-s.pollAt>IDLE_MS;
+  s.pollAt=now;
+  if(stalled)s.wakeAt=now;
+  const idle=now-s.last>IDLE_MS&&(!s.wakeAt||now-s.wakeAt>HANDSHAKE_MS);
+  if(watching){if(idle)s.drop();return}
   if(!s.savedAt||now-s.savedAt>=1000){checkpoint();s.savedAt=now}
-  if(now-s.last>9000)return s.drop();
+  if(idle)return s.drop();
   send(s.guest?{kind:'ping'}:{kind:'tick',rev:s.rev,T});
  }
  if(started&&!s.ready)status();
