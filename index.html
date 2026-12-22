@@ -66,7 +66,8 @@ button:hover{transform:translateY(-1px);box-shadow:0 3px 8px #0003}
 .sq.t::after{background:#2e7d3299;box-shadow:0 0 0 3px #2e7d3233}
 .sq .w{color:#fff;text-shadow:0 0 1px #000,0 1px 3px #000,0 0 3px #000}
 .sq .b{color:#14100c;text-shadow:0 1px 1px #fff4}
-.sq img{width:86%;height:86%;object-fit:contain;pointer-events:none;filter:none}
+.sq img{width:86%;height:86%;object-fit:contain;pointer-events:none}
+.sq img.pieceFace{filter:drop-shadow(0 2px 2px #0006)}
 .sq img.jpMark{position:absolute;left:-5%;top:8%;width:62%;height:84%;object-fit:contain;z-index:5;transform:rotate(-9deg);filter:drop-shadow(0 1px 2px #000b);pointer-events:none}
 .sq:has(img.jpMark)>img:not(.jpMark){transform:translateX(7%) scale(.96);}
 .sq sup{position:absolute;right:4%;top:2%;font-size:.38em}
@@ -422,7 +423,7 @@ const DZ={
  as:[{o:1,f:q=>q.t=='r'&&!q.x,m:'암살자로 만들 내 룩을 클릭'}],
  ad:[{o:1,f:q=>q.t!='k'&&!q.x,m:'에이든으로 만들 내 기물을 클릭'}]};
 const bad=q=>{const s=(q.hp?'❤'+(Number(q.hp)+1):'')+(q.ln?'🔗':'')+''+(q.ak?'💣':'');return (q.sh?'<span class=\"shieldMark\">🛡</span>':'')+(s?'<sup>'+s+'</sup>':'')};
-function pimg(q){let u='';const xi={as:'as',sb:'sb',mt:'mt',gs:'gs',dm:'gm',ad:'ad',hp:'hp',dh:'dh'}[q.x];if(xi)u=imgOf(xi,q.c);else for(const id of A[q.c])if(AP[id]==q.t&&(u=imgOf(id,q.c)))break;if(!u)u=imgOf('_'+q.t,q.c);return u?'<img src="'+u+'" alt="">'+bad(q):''}
+function pimg(q){let u='';const xi={as:'as',sb:'sb',mt:'mt',gs:'gs',dm:'gm',ad:'ad',hp:'hp',dh:'dh'}[q.x];if(xi)u=imgOf(xi,q.c);else for(const id of A[q.c])if(AP[id]==q.t&&(u=imgOf(id,q.c)))break;if(!u)u=imgOf('_'+q.t,q.c);return u?'<img class="pieceFace" src="'+u+'" alt="">'+bad(q):''}
 function sc(q){const a=A[q.c];if(q.x=='sb'||q.x=='as')return 0;if(q.x=='gs'||q.x=='mt')return 5;if(q.x=='hp')return 2;
  if(q.x=='dh')return 5;if(q.t=='n'){if(a.has('hm'))return 4;if(a.has('is'))return 3}
  if(q.t=='r'){if(a.has('pc'))return 5;if(a.has('cn')||a.has('gj'))return 4}
@@ -814,8 +815,9 @@ function squareAt(x,y){
 let follow=null;
 // Locate both contact points on the painted silhouette, excluding transparent padding.
 const grips=new Map();
+const pieceFace=cell=>cell?.querySelector(':scope > img.pieceFace');
 function contacts(el,b,source){
- const img=source||el.querySelector('img');
+ const img=source||pieceFace(el);
  let points=[.32,.21,.78,.86];
  if(img?.naturalWidth){
   if(!grips.has(img.src)){
@@ -843,13 +845,13 @@ function contacts(el,b,source){
 // Sample the face and rounded side wall once per pickup. Coordinates are in squares.
 function solidPiece(d,b){
  const n=152,tmp=document.createElement('canvas');tmp.width=tmp.height=n;
- const c=tmp.getContext('2d'),img=d.source||d.el.querySelector('img');
+ const c=tmp.getContext('2d'),img=d.source||pieceFace(d.el);
  if(img?.naturalWidth){
   const k=(n-4)/Math.max(img.naturalWidth,img.naturalHeight),w=k*img.naturalWidth,h=k*img.naturalHeight;
   c.drawImage(img,(n-w)/2,(n-h)/2,w,h);
  }else{
   c.font='126px serif';c.textAlign='center';c.textBaseline='middle';
-  c.fillStyle=d.p.c==='w'?'white':'black';c.fillText(d.remote?U[d.p.t][d.p.c==='w'?0:1]:d.el.textContent,n/2,n/2);
+  c.fillStyle=d.p.c==='w'?'white':'black';c.fillText(U[d.p.t][d.p.c==='w'?0:1],n/2,n/2);
  }
  const rgba=c.getImageData(0,0,n,n).data,dist=new Float32Array(n*n),data=[];
  for(let i=0;i<dist.length;i++)dist[i]=rgba[4*i+3]>103?100:0;
@@ -956,10 +958,10 @@ function createPieceView(d){
   render(h,z,p);
   g.style.translate=x+'px '+y+'px';
   shadow.clearRect(0,0,384,384);shadow.drawImage(g,0,0);
-  cast.style.translate=x+'px '+y+'px';
-  cast.style.transform='none';
-  cast.style.opacity=0;
-  cast.style.filter='none';
+  const liftRatio=Math.min(1,h/.42),unit=b.width;
+  cast.style.translate=(x+unit*.055*liftRatio)+'px '+(y+unit*(.03+.12*liftRatio))+'px';
+  cast.style.opacity=String(.4-.1*liftRatio);
+  cast.style.filter='brightness(0) blur('+Math.max(1,unit*(.03+.04*liftRatio))+'px)';
  };
 
  return b;
@@ -985,7 +987,7 @@ function trackBoardChange(bd,view){
   if(!el)continue;
   const victim=bd.querySelector('[data-r="'+dest.r+'"][data-c="'+dest.c+'"]');
   const taken=victim?.firstElementChild?victim.innerHTML:'';
-  moves.push({...from,el,source:el.querySelector('img'),dest,taken,remote:true,opposite:old.turn!==view});
+  moves.push({...from,el,source:pieceFace(el),dest,taken,remote:true,opposite:old.turn!==view});
  }
  // Castling moves two pieces. Larger replacements are board setup or resync.
  if(moves.length<=2)return moves;
@@ -1012,7 +1014,7 @@ function animateIncoming(moves){
    if(!start||!d.target||!start.getBoundingClientRect().width)return cleanup();
    // Use the previous face until landing, including during a promotion.
    d.el=start;
-   if(!d.source?.naturalWidth)d.source=d.target.querySelector('img');
+   if(!d.source?.naturalWidth)d.source=pieceFace(d.target);
    const b=createPieceView(d),end=d.target.getBoundingClientRect();
    d.target.classList.add('arriving');
    if(d.taken){
@@ -1115,7 +1117,7 @@ function clickSquare(e,r,c){
  if(mouse&&!chain&&sel?.[0]===r&&sel[1]===c&&draggableAt(r,c)){
   sel=null;tg=[];draw();return;
  }
- const source=board.querySelector('[data-r="'+r+'"][data-c="'+c+'"] img');
+ const source=pieceFace(board.querySelector('[data-r="'+r+'"][data-c="'+c+'"]'));
  const pickup=mouse&&draggableAt(r,c)&&!tg.some(t=>t[0]===r&&t[1]===c);
  click(r,c);
  if(!pickup||B[r]?.[c]?.x==='mt'||sel?.[0]!==r||sel[1]!==c||!draggableAt(r,c))return;
@@ -1142,7 +1144,7 @@ board.addEventListener('pointerdown',e=>{
  const sq=squareAt(e.clientX,e.clientY);if(!sq)return;
  const [r,c,el]=sq;if(!draggableAt(r,c))return;
  if(follow){if(follow.r===r&&follow.c===c)return;stopFollow()}
- drag={r,c,source:el.querySelector('img'),p:B[r][c],turn,rev:room?.rev,id:e.pointerId,x:e.clientX,y:e.clientY,el};
+ drag={r,c,source:pieceFace(el),p:B[r][c],turn,rev:room?.rev,id:e.pointerId,x:e.clientX,y:e.clientY,el};
 });
 addEventListener('pointermove',e=>{
  const d=drag;if(!d||d.id!==e.pointerId)return;
