@@ -140,6 +140,10 @@ html:has(#pk:not([hidden])),body:has(#pk:not([hidden])){overflow:hidden}
 canvas.carried,canvas.cast{position:fixed;pointer-events:none;z-index:45;will-change:translate}
 canvas.cast{z-index:44}
 #bd .lowering>*{visibility:hidden}
+#bd .arriving>:not(.takenPiece){visibility:hidden}
+#bd .takenPiece{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:none}
+canvas.remoteMove{z-index:43}
+canvas.remoteShadow{z-index:42}
 #bd .lifted>*{opacity:0}
 #bd .eligible{box-shadow:inset 0 0 0 3px #478445;cursor:pointer}
 #bd .eligible:hover{background:#c9df8a}
@@ -638,9 +642,14 @@ function draw(){if(!started)return;if(drag&&!validDrag(drag))clearDrag();const r
  const ordered=phase==='tgt'&&mine(pickQ[0]);
  const ids=ordered?dzSel:draft?.ids;
  const step=ordered?DZ[dzId][dzI]:draft&&DZ[draft.id][draft.ids.length];
- const sg=JSON.stringify([draft,ordered&&[dzId,dzSel],B,ss,tgs,v,window.lastMove,[...A.w],[...A.b],chain,hint,duel,phase,turn,ui.mode,over,room?.ready,room?.pending]);
+ const sg=JSON.stringify([draft,ordered&&[dzId,dzSel],B,ss,tgs,v,window.lastMove,[...A.w],[...A.b],chain,hint,duel,phase,turn,ui.mode||0,over,room?.ready,room?.pending]);
  if(follow&&(!validDrag(follow)||sg!==window._sg))stopFollow();
- if(sg!=window._sg){window._sg=sg;bd.innerHTML='';
+ let incoming;
+ // The host can confirm an optimistic move without changing the rendered board.
+ if(sg===window._sg&&displayedBoard?.session===room&&room?.ready)displayedBoard.rev=room.rev;
+ if(sg!=window._sg){
+  incoming=trackBoardChange(bd,v);
+  window._sg=sg;bd.innerHTML='';
   for(let i=0;i<8;i++)for(let j=0;j<8;j++){const r=v=='w'?i:7-i,c=v=='w'?j:7-j,q=B[r][c],d=document.createElement('div');
    d.className='sq '+((r+c)%2?'d':'l')+(ss&&ss[0]==r&&ss[1]==c?' s':'')+(tgs.some(t=>t[0]==r&&t[1]==c)?' t':'')+(window.lastMove&&((window.lastMove[0]==r&&window.lastMove[1]==c)||(window.lastMove[2]==r&&window.lastMove[3]==c))?' lm':'')+(hint&&((hint[0]==r&&hint[1]==c)||(hint[2]==r&&hint[3]==c))?' hn':'')+(q&&paired(q)?' du':'');
    if(step&&legalTarget(step,ordered?pickQ[0]:me,ids,q))d.classList.add('eligible');
@@ -670,7 +679,8 @@ function draw(){if(!started)return;if(drag&&!validDrag(drag))clearDrag();const r
    if(Z.has('sn'))add('이동 종료 (S)',()=>do_({k:'sn',c}),!(my&&chain));
    if(Z.has('hp'))add('그랩 모드',()=>{ui.mode=ui.mode=='grab'?0:'grab';draw()},!(my&&sp&&sp.x=='hp'&&!grabbed))});
   m.hidden=!n}
- renderChoice()
+ renderChoice();
+ if(incoming?.length)animateIncoming(incoming);
 }
 function tilt(e){
  if(matchMedia('(prefers-reduced-motion: reduce)').matches)return;
@@ -792,7 +802,7 @@ function solidPiece(d,b){
   c.drawImage(img,(n-w)/2,(n-h)/2,w,h);
  }else{
   c.font='126px serif';c.textAlign='center';c.textBaseline='middle';
-  c.fillStyle=d.p.c==='w'?'white':'black';c.fillText(d.el.textContent,n/2,n/2);
+  c.fillStyle=d.p.c==='w'?'white':'black';c.fillText(d.remote?U[d.p.t][d.p.c==='w'?0:1]:d.el.textContent,n/2,n/2);
  }
  const rgba=c.getImageData(0,0,n,n).data,dist=new Float32Array(n*n),data=[];
  for(let i=0;i<dist.length;i++)dist[i]=rgba[4*i+3]>103?100:0;
@@ -843,8 +853,9 @@ function solidPiece(d,b){
  const size=b.width*N/S;
  Object.assign(canvas.style,{width:size+'px',height:size+'px',left:-size/2+'px',top:-size/2+'px'});
  return (h,swing,pitch)=>{
-  const roll=Math.min(.41,Math.max(.13,Math.atan2(.5-d.px/b.width,.5-d.py/b.height)))*h+swing;
-  const a=-.36*h+pitch,beta=.51*h+pitch*.32-swing*.36;
+  const side=d.opposite?-1:1;
+  const roll=Math.min(.41,Math.max(.13,Math.atan2(side*(.5-d.px/b.width),side*(.5-d.py/b.height))))*h+swing;
+  const a=side*(-.36*h+pitch),beta=side*(.51*h+pitch*.32-swing*.36);
   const ca=Math.cos(a),sa=Math.sin(a),cb=Math.cos(beta),sb=Math.sin(beta),cr=Math.cos(roll),sr=Math.sin(roll);
   const xx=cr*cb,xy=cr*sb*sa-sr*ca,xz=cr*sb*ca+sr*sa;
   const yx=sr*cb,yy=sr*sb*sa+cr*ca,yz=sr*sb*ca-cr*sa;
@@ -884,16 +895,14 @@ function solidPiece(d,b){
   ctx.putImageData(resolved,0,0);
  };
 }
-function lift(d){
- d.el=board.querySelector('[data-r="'+d.r+'"][data-c="'+d.c+'"]');
+function createPieceView(d){
  const b=d.el.getBoundingClientRect(),g=d.ghost=document.createElement('canvas');
  g.className='carried';g.setAttribute('aria-hidden','true');
- [d.px,d.py]=contacts(d.el,b,d.source);
+ [d.px,d.py]=contacts(d.el,b,d.source).slice(d.opposite?2:0);
  const render=solidPiece(d,b),cast=d.cast=g.cloneNode();
  cast.className='cast';
+ if(d.remote){g.classList.add('remoteMove');cast.classList.add('remoteShadow')}
  document.body.append(cast,g);
- d.el.classList.add('lifted');board.classList.add('dragging');
- for(const el of board.querySelectorAll('.t'))el.classList.add('legal');
  const shadow=cast.getContext('2d');
  d.paint=(x,y,h,z,p)=>{
   d.state=[x,y,h,z,p];
@@ -905,6 +914,100 @@ function lift(d){
   cast.style.opacity=.48-.15*h;
   cast.style.filter='brightness(0) blur('+(1+b.width*.064*h)+'px)';
  };
+
+ return b;
+}
+// Compare stable piece IDs, not the order of display cells or network packets.
+let displayedBoard=null,stopIncoming=null;
+function trackBoardChange(bd,view){
+ stopIncoming?.();
+ const old=displayedBoard;
+ displayedBoard=null;
+ if(local||!room?.ready||!room.sid&&!watching)return;
+ const now={session:room,view,rev:room.rev,turn,phase,positions:new Map()};
+ for(const [r,c,p] of pcs())now.positions.set(p.i,{r,c,p:{...p}});
+ displayedBoard=now;
+ if(!old||old.session!==room||old.view!==view||old.phase!=='play'||
+    now.rev!==old.rev+1||(!watching&&old.turn===me)||queued(room)||
+    document.hidden||matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+ const moves=[];
+ for(const [id,dest] of now.positions){
+  const from=old.positions.get(id);
+  if(!from||(from.r===dest.r&&from.c===dest.c))continue;
+  const el=bd.querySelector('[data-r="'+from.r+'"][data-c="'+from.c+'"]');
+  if(!el)continue;
+  const victim=bd.querySelector('[data-r="'+dest.r+'"][data-c="'+dest.c+'"]');
+  const taken=victim?.firstElementChild?victim.innerHTML:'';
+  moves.push({...from,el,source:el.querySelector('img'),dest,taken,remote:true,opposite:old.turn!==view});
+ }
+ // Castling moves two pieces. Larger replacements are board setup or resync.
+ if(moves.length<=2)return moves;
+}
+function animateIncoming(moves){
+ let frame,stopped=false;
+ const cleanup=()=>{
+  if(stopped)return;
+  stopped=true;
+  if(frame!=null)cancelAnimationFrame(frame);
+  for(const d of moves){
+   d.target?.classList.remove('arriving');
+   d.victim?.remove();d.ghost?.remove();d.cast?.remove();
+  }
+  if(stopIncoming===cleanup)stopIncoming=null;
+ };
+ stopIncoming=cleanup;
+ try{
+  let duration=0;
+  for(const d of moves){
+   const at=(r,c)=>board.querySelector('[data-r="'+r+'"][data-c="'+c+'"]');
+   const start=at(d.r,d.c);
+   d.target=at(d.dest.r,d.dest.c);
+   if(!start||!d.target||!start.getBoundingClientRect().width)return cleanup();
+   // Use the previous face until landing, including during a promotion.
+   d.el=start;
+   if(!d.source?.naturalWidth)d.source=d.target.querySelector('img');
+   const b=createPieceView(d),end=d.target.getBoundingClientRect();
+   d.target.classList.add('arriving');
+   if(d.taken){
+    d.victim=document.createElement('div');d.victim.className='takenPiece';
+    d.victim.innerHTML=d.taken;d.target.appendChild(d.victim);
+   }
+   d.x=b.left+d.px;d.y=b.top+d.py;
+   d.dx=end.left-b.left;d.dy=end.top-b.top;d.size=b.width;
+   const dist=Math.hypot(d.dx,d.dy)||1;
+   d.ux=d.dx/dist;d.uy=d.dy/dist;
+   duration=Math.max(duration,Math.min(560,340+dist/b.width*36));
+  }
+  const begin=performance.now();
+  function tick(time){
+   if(stopped)return;
+   try{
+    const t=Math.min(1,Math.max(0,(time-begin)/duration));
+    if(t>=1||document.hidden)return cleanup();
+    const u=Math.max(0,Math.min(1,(t-.11)/.78)),travel=u*u*(3-2*u);
+    const arch=Math.sin(Math.PI*t),h=.74*arch;
+    const sway=arch*Math.sin(2*Math.PI*t);
+    for(const d of moves){
+     const side=d.opposite?-1:1;
+     const x=d.x+d.dx*travel-side*d.size*.07*arch;
+     const y=d.y+d.dy*travel-d.size*.28*arch;
+     if(d.victim)d.victim.style.opacity=Math.max(0,Math.min(1,(.84-t)/.18));
+     d.paint(x,y,h,.21*d.ux*sway,.17*d.uy*sway);
+    }
+    frame=requestAnimationFrame(tick);
+   }catch(error){cleanup();console.warn('기물 이동 표시 실패',error)}
+  }
+  tick(begin);
+ }catch(error){cleanup();console.warn('기물 이동 준비 실패',error)}
+}
+addEventListener('resize',()=>stopIncoming?.());
+addEventListener('pagehide',()=>stopIncoming?.());
+document.addEventListener('visibilitychange',()=>{if(document.hidden)stopIncoming?.()});
+function lift(d){
+ d.el=board.querySelector('[data-r="'+d.r+'"][data-c="'+d.c+'"]');
+ const b=createPieceView(d);
+ d.el.classList.add('lifted');board.classList.add('dragging');
+ for(const el of board.querySelectorAll('.t'))el.classList.add('legal');
  d.reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
  const start=performance.now();
  let x=d.cx,y=d.cy,last=start,vx=0,vy=0,z=0,p=0,w=0,u=0;
