@@ -207,7 +207,6 @@ body>p{margin:0!important}
 <div id="lobby" class="card" hidden>
  <div>방 코드를 정해 두 사람이 같은 코드를 입력하면 연결돼요. 먼저 입장한 사람이 백입니다. 두 자리가 모두 차면 자동으로 관전합니다.</div>
  <div class="row" style="margin-top:8px"><input id="code" placeholder="방 코드" style="flex:1;min-width:0"><button id="go">입장</button><button id="cancel" hidden>대기 취소</button></div>
- <button id="joinOnly" style="margin-top:8px">기존 방 참가</button>
  <button id="loc" style="margin-top:8px">한 화면에서 둘이 하기</button>
  <div id="lm" role="status" style="margin-top:6px"><small></small></div>
  <small id="iceReport" style="display:block;line-height:1.5;overflow-wrap:anywhere"></small>
@@ -1316,7 +1315,6 @@ function status(){
 }
 function releaseId(msg=''){
  const s=room;room=null;if(!started)watching=false;
- $('joinOnly').hidden=false;
  $('go').disabled=$('code').disabled=false;$('cancel').hidden=true;$('relay').hidden=false;
  s?.stopRaces?.();
  clearInterval(s?.iceTimer);
@@ -1410,12 +1408,11 @@ function iceSummary(desc){
  }
  return [...types].join('+')||'없음';
 }
-function joinRoom(code,guest=false,until=Date.now()+120000,tries=0,saved=null,joinOnly=false){
+function joinRoom(code,guest=false,until=Date.now()+120000,tries=0,saved=null){
  const id='chessasura-'+code;
  $('iceReport').textContent='';
  const s=room={code,guest,moves:[],viewers:new Set(),viewId:randomCode(),deadline:until,ready:false,rev:0,sid:'',dial:0,signal:0,tries};
  const live=()=>room===s;
- $('joinOnly').hidden=guest||!!saved;
  $('go').disabled=$('code').disabled=true;$('cancel').hidden=false;$('relay').hidden=true;
  note(guest?'방에 연결 중…':'방을 확인하는 중…');
  let p;
@@ -1451,7 +1448,7 @@ function joinRoom(code,guest=false,until=Date.now()+120000,tries=0,saved=null,jo
    if(!live())return;
    releaseId();
    if(Date.now()>=until)return note('방 연결 시간이 초과됐습니다.');
-   joinRoom(code,joinOnly,until,tries+1,null,joinOnly);
+   joinRoom(code,false,until,tries+1);
   },Math.min(delayFor(tries),Math.max(0,until-Date.now())));
  }
  function retrySignal(){
@@ -1506,7 +1503,7 @@ function joinRoom(code,guest=false,until=Date.now()+120000,tries=0,saved=null,jo
    if(races.get(key)!==group)return;
    disposeRace(group);
    if(!live()||s.link||over)return;
-   if(guest)schedule(0);else if(!started&&!races.size)$('joinOnly').hidden=false;
+   if(guest)schedule(0);
    if(!started&&!races.size)note(guest?'통신 경로를 다시 확인하는 중…':'상대의 재연결을 기다리는 중…');
   },attemptLimit);
   if(!started)group.progress=setInterval(()=>reportRace(group),1000);
@@ -1583,7 +1580,7 @@ function joinRoom(code,guest=false,until=Date.now()+120000,tries=0,saved=null,jo
   if(started&&!s.deadline)s.deadline=Date.now()+120000;
   if(!started&&!guest){s.sid='';s.opponent=null}
   checkpoint();old.close();status();
-  if(guest)schedule(maxWait);else if(!started)$('joinOnly').hidden=false;
+  if(guest)schedule(maxWait);
   if(!started)note('WebRTC 연결 재시도 중… 계속 실패하면 대기를 취소하고 다른 네트워크나 TURN 설정을 사용해 보세요.');
  };
  function ready(){
@@ -1719,7 +1716,6 @@ function joinRoom(code,guest=false,until=Date.now()+120000,tries=0,saved=null,jo
   }
   const group=races.get(key)||newRace(key,attempt,conn.peer);
   if([...group.channels].filter(c=>!c.metadata?.reverse).length>=2){conn.close();return}
-  if(!started&&!s.link)$('joinOnly').hidden=true;
   compete(group,conn);
   // Start the return offer as soon as the first request identifies the guest.
   if(races.get(key)!==group||group.reverseStarted||!p.open||meta.reverseCapable!==true||meta.watch)return;
@@ -1767,7 +1763,7 @@ function joinRoom(code,guest=false,until=Date.now()+120000,tries=0,saved=null,jo
   if(!s.opened&&takenError(e)){
    if(guest){
     // A temporary guest name collided. Never claim the room as host.
-    releaseId();joinRoom(code,true,until,tries+1,null,joinOnly);return;
+    releaseId();joinRoom(code,true,until,tries+1);return;
    }
    releaseId();joinRoom(code,true,until,tries);return;
   }
@@ -1793,7 +1789,7 @@ function joinRoom(code,guest=false,until=Date.now()+120000,tries=0,saved=null,jo
     s.switching=true;clearTimeout(s.watch);note('방 서버 등록 재시도 중… ('+reason+')');
     s.signalTimer=setTimeout(()=>{
      if(!live())return;
-     releaseId();joinRoom(code,guest,until,tries+1,null,joinOnly);
+     releaseId();joinRoom(code,guest,until,tries+1);
     },delayFor(tries));return;
    }
    return stop('방 서버 등록 실패 ('+reason+') · 네트워크 연결을 확인해 주세요.');
@@ -1829,7 +1825,7 @@ setInterval(()=>{
  }
  if(started&&!s.ready)status();
 },500);
-function enterRoom(joinOnly=false){
+function enterRoom(){
  if(started||room)return;
  const code=$('code').value.trim().toLowerCase();
  if(!/^[a-z0-9]+(?:[_-][a-z0-9]+)*$/.test(code))return note('영문·숫자와 단어 사이의 - 또는 _를 사용하세요.');
@@ -1837,16 +1833,9 @@ function enterRoom(joinOnly=false){
   $('relay').open=true;return note('TURN 주소, 사용자 이름, 비밀번호를 확인하거나 모두 비워 주세요.');
  }
  watching=false;
- joinRoom(code,joinOnly,Date.now()+120000,0,null,joinOnly);
+ joinRoom(code);
 }
 $('turnSettings').onsubmit=e=>{e.preventDefault();enterRoom()};
 $('go').onclick=()=>enterRoom();
-$('joinOnly').onclick=()=>{
- if(started||room?.guest||room?.link)return;
- const code=room?.code;
- if(!code)return enterRoom(true);
- releaseId();
- joinRoom(code,true,Date.now()+120000,0,null,true);
-};
 if (!asuraRedirecting)loadDisk();
 </script></body></html>
