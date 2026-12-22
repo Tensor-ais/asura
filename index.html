@@ -418,7 +418,7 @@ function kill(y,x,by,how){const q=B[y][x];if(!q)return 1;const sys=how=='sac'||h
  if(duel)duel=duels().filter(pair=>pair.a!==q.i&&pair.b!==q.i);
  if(q.ln){const f=fid(q.ln);if(f){B[f[0]][f[1]].ln=0;kill(f[0],f[1],null,'sys')}}
  return 1}
-function aoe(y,x,r,by,own){for(let a=-r;a<=r;a++)for(let b=-r;b<=r;b++){if(!a&&!b)continue;const yy=y+a,xx=x+b;if(yy<0||yy>7||xx<0||xx>7)continue;const q=B[yy][xx];if(!q)continue;if(q.c!=by)kill(yy,xx,by,'aoe');else if(own)kill(yy,xx,q.t=='k'?opp(by):null,q.t=='k'?'aoe':'sac')}}
+function aoe(y,x,r,by,own){for(let a=-r;a<=r;a++)for(let b=-r;b<=r;b++){if(!a&&!b)continue;const yy=y+a,xx=x+b;if(yy<0||yy>7||xx<0||xx>7)continue;const q=B[yy][xx];if(!q)continue;if(peace)continue;if(q.c!=by)kill(yy,xx,by,'aoe');else if(own)kill(yy,xx,q.t=='k'?opp(by):null,q.t=='k'?'aoe':'sac')}}
 function resolveCaptures(){const E=ev;ev=[];let w=0,why='목표 기물을 잡았습니다';
  for(const[q,by]of E){if(!by||w)continue;const a=A[by];
   if(a.has('sj')){if(q.t=='q')w=by}
@@ -447,7 +447,7 @@ function mv(a,b,y,x){const r=doMove(a,b,y,x);resolveCaptures();if(over||room?.fi
 function forced(c){const L=[];for(const[y,x]of pcs(c)){const g=gen(y,x);if(g.length)L.push([y,x,g])}if(!L.length)return;const s=L[ri(L.length)],t=s[2][ri(s[2].length)];doMove(s[0],s[1],t[0],t[1]);resolveCaptures()}
 function startTurn(){phase='play';lt=Date.now();grabbed=0;if(A[opp(turn)].has('ga'))forced(turn);if(!over&&!room?.finalMove&&ST.gq&&ST.gq[turn]){ST.gq[turn]=0;hint=best(turn)}}
 function endTurn(){const c=turn;
- pcs().forEach(([y,x,q])=>{if(q.ak&&B[y][x]===q){for(let a=-2;a<=2;a++)for(let b=-2;b<=2;b++){const yy=y+a,xx=x+b;if(yy<0||yy>7||xx<0||xx>7)continue;const z=B[yy][xx];if(!z)continue;if(z.c==q.c)kill(yy,xx,z.t=='k'?opp(q.c):null,z.t=='k'?'aoe':'sac');else kill(yy,xx,q.c,'aoe')}}});
+ pcs().forEach(([y,x,q])=>{if(!peace&&q.ak&&B[y][x]===q){for(let a=-2;a<=2;a++)for(let b=-2;b<=2;b++){const yy=y+a,xx=x+b;if(yy<0||yy>7||xx<0||xx>7)continue;const z=B[yy][xx];if(!z)continue;if(z.c==q.c)kill(yy,xx,z.t=='k'?opp(q.c):null,z.t=='k'?'aoe':'sac');else kill(yy,xx,q.c,'aoe')}}});
  resolveCaptures();if(over||room?.finalMove)return;
  cnt[c]++;pcs(c).forEach(([y,x,q])=>{if(q.jp&&--q.jp<=0)kill(y,x,null,'sac')});
  for(const k in CD[c])if(CD[c][k]>0)CD[c][k]--;
