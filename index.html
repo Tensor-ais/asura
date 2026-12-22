@@ -191,6 +191,11 @@ body>p{margin:0!important}
  #abs{grid-row:5;max-height:20dvh}
  #game>.row small{display:block}
 }
+#game>#rs:not([hidden]){display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:4px 10px;max-height:24dvh}
+#rs button{font-size:14px;padding:6px 12px}
+@media(min-width:550px) and (max-height:600px) and (orientation:landscape){
+ #game>#rs:not([hidden]){max-height:22dvh}
+}
 </style></head><body>
 <header><button id="dex" style="float:right;margin-top:6px;font-size:13px">증강 도감</button><h1>♟ 체스 아수라장</h1></header>
 <div id="storageWarning" hidden role="alert">연결이 끊기면 자동으로 돌아오지 못할 수 있습니다.</div>
@@ -414,7 +419,7 @@ function kill(y,x,by,how){const q=B[y][x];if(!q)return 1;const sys=how=='sac'||h
  if(q.ln){const f=fid(q.ln);if(f){B[f[0]][f[1]].ln=0;kill(f[0],f[1],null,'sys')}}
  return 1}
 function aoe(y,x,r,by,own){for(let a=-r;a<=r;a++)for(let b=-r;b<=r;b++){if(!a&&!b)continue;const yy=y+a,xx=x+b;if(yy<0||yy>7||xx<0||xx>7)continue;const q=B[yy][xx];if(!q)continue;if(q.c!=by)kill(yy,xx,by,'aoe');else if(own)kill(yy,xx,q.t=='k'?opp(by):null,q.t=='k'?'aoe':'sac')}}
-function settle(){const E=ev;ev=[];let w=0,why='목표 기물을 잡았습니다';
+function resolveCaptures(){const E=ev;ev=[];let w=0,why='목표 기물을 잡았습니다';
  for(const[q,by]of E){if(!by||w)continue;const a=A[by];
   if(a.has('sj')){if(q.t=='q')w=by}
   else if(ST.si&&ST.si[by]){if(q.i==ST.si[by].id){w=by;why='삼일천하 목표 폰을 잡았습니다'}}
@@ -436,18 +441,18 @@ function doMove(a,b,y,x){const p=B[a][b],q=B[y][x],Z=A[p.c];window.lastMove=[a,b
   if(p.t=='n'&&Z.has('dh'))aoe(py,px,1,p.c,1);
   if(p.x=='gs')aoe(py,px,1,p.c,1)}
  return{p,q,cap,moved}}
-function mv(a,b,y,x){const r=doMove(a,b,y,x);settle();if(over)return;const p=r.p;
+function mv(a,b,y,x){const r=doMove(a,b,y,x);resolveCaptures();if(over||room?.finalMove)return;const p=r.p;
  if(A[p.c].has('sn')&&p.t=='p'&&(chain==p.i||(r.cap&&r.q))){const f=fid(p.i);if(f){const g=gen(f[0],f[1]);if(g.length){chain=p.i;sel=f;tg=g;return}}}
  chain=0;endTurn()}
-function forced(c){const L=[];for(const[y,x]of pcs(c)){const g=gen(y,x);if(g.length)L.push([y,x,g])}if(!L.length)return;const s=L[ri(L.length)],t=s[2][ri(s[2].length)];doMove(s[0],s[1],t[0],t[1]);settle()}
-function startTurn(){phase='play';lt=Date.now();grabbed=0;if(A[opp(turn)].has('ga'))forced(turn);if(!over&&ST.gq&&ST.gq[turn]){ST.gq[turn]=0;hint=best(turn)}}
+function forced(c){const L=[];for(const[y,x]of pcs(c)){const g=gen(y,x);if(g.length)L.push([y,x,g])}if(!L.length)return;const s=L[ri(L.length)],t=s[2][ri(s[2].length)];doMove(s[0],s[1],t[0],t[1]);resolveCaptures()}
+function startTurn(){phase='play';lt=Date.now();grabbed=0;if(A[opp(turn)].has('ga'))forced(turn);if(!over&&!room?.finalMove&&ST.gq&&ST.gq[turn]){ST.gq[turn]=0;hint=best(turn)}}
 function endTurn(){const c=turn;
  pcs().forEach(([y,x,q])=>{if(q.ak&&B[y][x]===q){for(let a=-2;a<=2;a++)for(let b=-2;b<=2;b++){const yy=y+a,xx=x+b;if(yy<0||yy>7||xx<0||xx>7)continue;const z=B[yy][xx];if(!z)continue;if(z.c==q.c)kill(yy,xx,z.t=='k'?opp(q.c):null,z.t=='k'?'aoe':'sac');else kill(yy,xx,q.c,'aoe')}}});
- settle();if(over)return;
+ resolveCaptures();if(over||room?.finalMove)return;
  cnt[c]++;pcs(c).forEach(([y,x,q])=>{if(q.jp&&--q.jp<=0)kill(y,x,null,'sac')});
  for(const k in CD[c])if(CD[c][k]>0)CD[c][k]--;
  if(ST.si&&ST.si[c]&&--ST.si[c].left<=0)delete ST.si[c];
- settle();if(over)return;
+ resolveCaptures();if(over||room?.finalMove)return;
  peace=0;let n=opp(c);if(skip[n]){skip[n]=0;n=c}turn=n;chain=0;sel=null;tg=[];hint=null;ui.mode=0;
  if(!done2&&cnt.w>=7&&cnt.b>=7){done2=1;stage=1;phase='pick';pickQ=['w','b'];offer();return}
  startTurn()}
@@ -557,7 +562,7 @@ function apply(d){switch(d.k){
  case'grab':{const h=B[d.a]?.[d.b];if(phase!='play'||!h||h.x!='hp'||h.c!=turn||grabbed)return 0;const q=B[d.y]?.[d.x];if(!q||q.c==h.c||cheb(d.a,d.b,d.y,d.x)>4)return 0;
   const dr=h.c=='w'?-1:1,sq=[[d.a+dr,d.b],[d.a,d.b-1],[d.a,d.b+1],[d.a-dr,d.b]].find(([y,x])=>y>=0&&y<8&&x>=0&&x<8&&!B[y][x]);if(!sq)return 0;
   B[sq[0]][sq[1]]=q;q.mvd=1;B[d.y][d.x]=null;grabbed=1;sel=null;tg=[];return 1}
- case'hb':{const q=B[d.r]?.[d.x];if(phase!='play'||!q||q.c!=d.c||q.t=='k'||!A[d.c].has('hb'))return 0;kill(d.r,d.x,null,'sac');T[d.c]+=60000;settle();if(chain&&!fid(chain))chain=0;sel=null;tg=[];return 1}
+ case'hb':{const q=B[d.r]?.[d.x];if(phase!='play'||!q||q.c!=d.c||q.t=='k'||!A[d.c].has('hb'))return 0;kill(d.r,d.x,null,'sac');T[d.c]+=60000;resolveCaptures();if(chain&&!fid(chain))chain=0;sel=null;tg=[];return 1}
  case'jm':case'ys':{const c=d.c;if(phase!='play'||!A[c].has(d.k)||CD[c][d.k]>0)return 0;CD[c][d.k]=AB[d.k];if(d.k=='jm')skip[opp(c)]=1;else{peace=1;if(sel)tg=gen(sel[0],sel[1])}return 1}
  case'sn':{if(!chain||phase!='play')return 0;chain=0;endTurn();return 1}}
  return 0}
@@ -624,6 +629,8 @@ function draw(){if(!started)return;if(drag&&!validDrag(drag))clearDrag();const r
  else if(ui.mode=='hb')tx='할복할 내 기물을 클릭 (취소: D)';else if(ui.mode=='grab')tx='그랩할 상대 기물을 클릭';
  else if(chain)tx='신난다! 계속 이동하세요 (S: 종료)';else tx=(peace?'🕊 이번 턴 아무도 죽지 않음 — ':'')+((local||watching)?(turn=='w'?'백':'흑')+' 차례':turn==me?'내 차례':'상대 차례');
  if(watching)tx=phase==='play'?(turn==='w'?'백':'흑')+' 차례':phase==='pick'?'증강 선택 중':'기물 지정 중';
+ if(over)tx=res?.w==='d'?'대국 종료 · 무승부':'대국 종료 · '+(res?.w==='w'?'백':'흑')+' 승리';
+ else if(room?.finalMove)tx='대국 결과 확인 중…';
  $('info').innerHTML='<b>'+tx+'</b><br><small>'+(watching?'백':'내')+' 증강: '+nm(a)+'<br>'+(watching?'흑':'상대')+' 증강: '+nm(b)+'</small>';
  const sp=ss&&B[ss[0]][ss[1]],as_=JSON.stringify([phase,turn,chain,over,ui.mode,CD,[...A.w],[...A.b],sp&&sp.x,grabbed,peace]);
  if(as_!=window._as){window._as=as_;const m=$('abs');m.innerHTML='';let n=0;
@@ -893,7 +900,7 @@ function lift(d){
  }
  d.wake=tick;tick(start);
 }
-function settle(d,r,c){
+function lowerPiece(d,r,c){
  if(!d?.ghost||d.reduce)return;
  cancelAnimationFrame(d.frame);d.settling=true;
  const [x,y,h,z,p]=d.state;
@@ -931,7 +938,7 @@ function stopFollow(){
 function clickSquare(e,r,c){
  if(follow){
   const legal=tg.some(t=>t[0]===r&&t[1]===c);
-  settle(follow,legal?r:follow.r,legal?c:follow.c);
+  lowerPiece(follow,legal?r:follow.r,legal?c:follow.c);
  }
  const mouse=e.pointerType==='mouse'&&e.detail>0;
  stopFollow();
@@ -985,13 +992,13 @@ addEventListener('pointerup',e=>{
  if(!d.ghost)return clearDrag();
  const dest=squareAt(e.clientX,e.clientY);
  const ok=dest&&validDrag(d)&&gen(d.r,d.c).some(([r,c])=>r===dest[0]&&c===dest[1]);
- settle(d,ok?dest[0]:d.r,ok?dest[1]:d.c);
+ lowerPiece(d,ok?dest[0]:d.r,ok?dest[1]:d.c);
  clearDrag();
  if(ok)do_({k:'mv',a:d.r,b:d.c,y:dest[0],x:dest[1]});
  else if(!chain){sel=null;tg=[];draw()}
 });
 function cancelDrag(){
- const held=follow||drag;if(held)settle(held,held.r,held.c);
+ const held=follow||drag;if(held)lowerPiece(held,held.r,held.c);
  const lifted=drag?.ghost||follow;stopFollow();clearDrag();
  if(lifted&&!chain){sel=null;tg=[];draw()}
 }
@@ -1217,8 +1224,9 @@ function send(data){
 }
 async function syncState(rejected=false){
  const s=room,link=s.link,packet={kind:'state',rev:s.rev,state:snapshot(),rejected};
+ if(over){publish(s,true);send(packet);return}
  await checkpoint();
- if(room===s){publish(s,true);if(link===s.link)send(packet)}
+ if(room===s&&!over){publish(s,true);if(link===s.link)send(packet)}
 }
 function commit(d,c,replay=false){
  if(!d||over||!room||(!room.ready&&!(c==='w'&&canPlay()&&['mv','sn','grab'].includes(d.k))))return;
@@ -1525,7 +1533,7 @@ setInterval(()=>{
  const s=room;if(!s)return;
  const now=Date.now();
  if(over){
-  if(!s.finishing){publish(s,true);checkpoint();s.finishing=true;status();if(!s.guest)syncState();setTimeout(()=>{if(room===s)releaseId()},900)}
+  if(!s.finishing){publish(s,true);checkpoint();s.finishing=true;status();if(!s.guest)send({kind:'state',rev:s.rev,state:snapshot()});setTimeout(()=>{if(room===s)releaseId()},900)}
   return;
  }
  if(s.deadline&&now>=s.deadline){
