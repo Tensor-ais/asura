@@ -125,6 +125,8 @@ canvas.carried,canvas.cast{position:fixed;pointer-events:none;z-index:45;will-ch
 canvas.cast{z-index:44}
 #bd .lowering>*{visibility:hidden}
 #bd .lifted>*{opacity:0}
+#bd .eligible{box-shadow:inset 0 0 0 3px #478445;cursor:pointer}
+#bd .eligible:hover{background:#c9df8a}
 </style></head><body>
 <button id="dex" style="float:right;margin-top:6px;font-size:13px">증강 도감</button><h1>♟ 체스 아수라장</h1>
 <div id="storageWarning" hidden role="alert">연결이 끊기면 자동으로 돌아오지 못할 수 있습니다.</div>
@@ -261,7 +263,7 @@ const DZ={
  jp:[{o:1,f:q=>q.t!='p'&&q.t!='k',m:'자가 포식: 2턴 뒤 죽일 내 기물을 클릭 (폰·왕 제외)'}],
  ak:[{o:1,f:q=>q.t=='p'&&!q.x,m:'알라후 아크바르: 폭발시킬 내 폰을 클릭'}],
  rs:[{o:1,f:q=>q.t!='k',m:'붉은 실: 연결할 첫 번째 내 기물을 클릭'},{o:1,f:(q,s)=>q.t!='k'&&q.i!=s[0],m:'붉은 실: 두 번째 내 기물을 클릭'}],
- oo:[{o:1,f:q=>1,m:'1대1: 내 기물 하나를 클릭'},{o:0,f:q=>1,m:'1대1: 상대 기물 하나를 클릭'}],
+ oo:[{o:1,f:q=>!paired(q),m:'1대1: 내 기물 하나를 클릭'},{o:0,f:q=>!paired(q),m:'1대1: 상대 기물 하나를 클릭'}],
  sb:[{o:1,f:q=>q.t=='p'&&!q.x,m:'샌드백으로 만들 내 폰을 클릭'}],
  mt:[{o:1,f:q=>q.t=='b'&&!q.x,m:'박격포로 만들 내 비숍을 클릭'}],
  hp:[{o:1,f:q=>q.t=='p'&&!q.x,m:'작살잡이로 만들 내 폰을 클릭'}],
@@ -283,8 +285,10 @@ function init(){NID=0;const bk='rnbqkbnr';B=Array.from({length:8},()=>Array(8).f
   opts=w;
  }
 }
+function duels(){return Array.isArray(duel)?duel:duel?[duel]:[]}
+function paired(q){return duels().some(pair=>pair.a===q.i||pair.b===q.i)}
 function canCap(p,q){if(peace||q.c==p.c||q.x=='sb'||q.x=='as')return 0;if(p.x=='as'&&q.t!='k')return 0;
- if(duel){const pi=duel.a==p.i||duel.b==p.i,qi=duel.a==q.i||duel.b==q.i;if((pi||qi)&&!(pi&&qi))return 0}
+ for(const duel of duels()){const pi=duel.a==p.i||duel.b==p.i,qi=duel.a==q.i||duel.b==q.i;if((pi||qi)&&!(pi&&qi))return 0}
  if(q.t!='k'&&A[q.c].has('um')&&W2[p.t]<W2[q.t])return 0;return 1}
 function mty(p,nl){const x=p.x;let L;
  if(x=='gs')L=['any2'];else if(x=='sb')L=['sb2'];else if(x=='dm')L=['any4'];else if(x=='mt')L=['mt'];else if(x=='as'||x=='ad'||p.jp)L=['q'];
@@ -313,7 +317,7 @@ function kill(y,x,by,how){const q=B[y][x];if(!q)return 1;const sys=how=='sac'||h
  if(!sys){if(q.x=='sb'||q.x=='as'||peace)return 0;if(q.sh){q.sh=0;return 0}if(q.hp){q.hp--;return 0}if(q.t=='k'&&q.x!='dm'&&A[q.c].has('gm')){q.x='dm';return 0}}
  if(by&&!sys)S[by]+=sc(q);
  B[y][x]=null;ev.push([q,sys?null:by]);
- if(duel&&(duel.a==q.i||duel.b==q.i))duel=null;
+ if(duel)duel=duels().filter(pair=>pair.a!==q.i&&pair.b!==q.i);
  if(q.ln){const f=fid(q.ln);if(f){B[f[0]][f[1]].ln=0;kill(f[0],f[1],null,'sys')}}
  return 1}
 function aoe(y,x,r,by,own){for(let a=-r;a<=r;a++)for(let b=-r;b<=r;b++){if(!a&&!b)continue;const yy=y+a,xx=x+b;if(yy<0||yy>7||xx<0||xx>7)continue;const q=B[yy][xx];if(!q)continue;if(q.c!=by)kill(yy,xx,by,'aoe');else if(own)kill(yy,xx,q.t=='k'?opp(by):null,q.t=='k'?'aoe':'sac')}}
@@ -366,10 +370,51 @@ function offer(c=pickQ[0]){const ids=Object.keys(AUG).filter(k=>!AUG[k].x),N=ids
  while(opts.length<3&&P.length){const s=P.reduce((a,z)=>a+z[1],0);let r=rnd()*s,i=0;for(;i<P.length-1&&r>=P[i][1];i++)r-=P[i][1];opts.push(P[i][0]);P.splice(i,1)}
  if(stage&&A[c].has('yh')&&rnd()<.25)opts[Math.floor(rnd()*opts.length)]='yj'}
 const cand=(s,c,sel)=>pcs().some(([y,x,q])=>(s.o?q.c==c:q.c!=c)&&s.f(q,sel));
+// Stage opening targets locally. Submit one complete pick, independent of network latency.
+let draft=null,draftKey='';
+function needsOrder(c,id){
+ const other=opp(c),{chosen,hands}=ST.opening;
+ const possible=chosen[other]?[chosen[other]]:hands[other];
+ return possible.some(card=>{
+  if(card==='ss')return ['jp','rs','oo','mt','as','ad'].includes(id);
+  if(id==='oo')return ['cg','gs','lc','oo'].includes(card);
+  return false;
+ });
+}
+function legalTarget(step,c,ids,q){
+ return !!(step&&q&&(step.o?q.c===c:q.c!==c)&&step.f(q,ids));
+}
+function targetPrefix(id,c,ids){
+ const valid=[];
+ if(!Array.isArray(ids))return valid;
+ for(const i of ids.slice(0,DZ[id]?.length||0)){
+  if(!Number.isInteger(i))break;
+  const pos=fid(i);
+  if(!pos||!legalTarget(DZ[id][valid.length],c,valid,B[pos[0]][pos[1]]))break;
+  valid.push(i);
+ }
+ return valid;
+}
+function saveDraft(){
+ try{if(draft)localStorage.setItem(draftKey,JSON.stringify(draft));else localStorage.removeItem(draftKey)}catch{}
+}
+function checkDraft(){
+ if(local||watching||!room?.sid)return;
+ const key='asura:target:'+room.sid+':'+me;
+ if(key!==draftKey){
+  draftKey=key;draft=null;
+  try{draft=JSON.parse(localStorage.getItem(key))}catch{}
+ }
+ if(!draft)return;
+ if(over||!ST.opening||!acceptsPick(me,draft.id)||!DZ[draft.id]){
+  draft=null;saveDraft();return;
+ }
+ draft.ids=targetPrefix(draft.id,me,draft.ids);
+}
 function beginDZ(c,id){if(!cand(DZ[id][0],c,[]))return 0;dzId=id;dzI=0;dzSel=[];phase='tgt';return 1}
 function dzDone(){const id=dzId,need=DZ[id].length,s=dzSel.map(i=>{const f=fid(i);return f&&B[f[0]][f[1]]});
  if(dzSel.length==need&&s.every(Boolean)){const p=s[0];
-  if(id=='jp')p.jp=2;else if(id=='ak')p.ak=1;else if(id=='rs'){p.ln=s[1].i;s[1].ln=p.i}else if(id=='oo')duel={a:s[0].i,b:s[1].i};else p.x=id}
+  if(id=='jp')p.jp=2;else if(id=='ak')p.ak=1;else if(id=='rs'){p.ln=s[1].i;s[1].ln=p.i}else if(id=='oo')duel=[...duels(),{a:s[0].i,b:s[1].i}];else p.x=id}
  fin()}
 function fin(){pickQ.shift();phase='pick';if(!pickQ.length){delete ST.opening;startTurn()}
  else if(ST.opening)pick(pickQ[0],ST.opening.chosen[pickQ[0]]);
@@ -382,7 +427,12 @@ function pick(c,id){A[c].add(id);const e=opp(c);
  if(id=='lc'){(c=='w'?[[6,3,4,3],[7,6,5,5],[7,2,4,5],[6,4,5,4],[7,5,5,3],[7,1,6,3],[6,2,5,2]]:[[1,3,3,3],[0,6,2,5],[0,2,3,5],[1,4,2,4],[0,5,2,3],[0,1,1,3],[1,2,2,2]]).forEach(([a,b,y,x])=>{if(B[a][b]&&!B[y][x]){B[y][x]=B[a][b];B[a][b]=null}})}
  if(id=='gs'){const kp=pcs(c).find(z=>z[2].t=='k'),pos=kp?[kp[0],kp[1]]:[c=='w'?7:0,4];pcs(c).forEach(([y,x])=>{B[y][x]=null});const g=mkp(c,'q');g.x='gs';g.hp=4;B[pos[0]][pos[1]]=g}
  if(id=='si'){ST.si=ST.si||{};const ps=pcs(e).filter(z=>z[2].t=='p');if(ps.length)ST.si[c]={id:ps[ri(ps.length)][2].i,left:3}}
- if(DZ[id]&&beginDZ(c,id))return;
+ if(DZ[id]&&beginDZ(c,id)){
+  const saved=ST.opening?.targets?.[c];
+  dzSel=targetPrefix(id,c,saved);dzI=dzSel.length;
+  if(dzI===DZ[id].length||!cand(DZ[id][dzI],c,dzSel))dzDone();
+  return;
+ }
  fin()}
 function end(w,why){
  if(room?.optimistic){room.finalMove=true;return}
@@ -397,8 +447,16 @@ function apply(d){switch(d.k){
  case'pick':{if(!acceptsPick(d.c,d.id))return 0;
   if(ST.opening){
    const chosen=ST.opening.chosen;
+   if(d.targets!==undefined){
+    if(!DZ[d.id]||needsOrder(d.c,d.id)||!Array.isArray(d.targets)||d.targets.length!==DZ[d.id].length||targetPrefix(d.id,d.c,d.targets).length!==d.targets.length)return 0;
+    (ST.opening.targets??={})[d.c]=d.targets.slice();
+   }
    chosen[d.c]=d.id;
-   if(chosen.w&&chosen.b)pick('w',chosen.w);
+   if(chosen.w&&chosen.b){
+    // Resolve changes to the board before validating selected piece IDs.
+    if(DZ[chosen.w]&&!DZ[chosen.b])pickQ=['b','w'];
+    pick(pickQ[0],chosen[pickQ[0]]);
+   }
   }else pick(d.c,d.id);
   return 1}
  case'dz':{if(phase!='tgt')return 0;const c=pickQ[0],st=DZ[dzId][dzI],q=B[d.r]?.[d.x];if(!q||!(st.o?q.c==c:q.c!=c)||!st.f(q,dzSel))return 0;dzSel.push(q.i);dzI++;if(dzI>=DZ[dzId].length||!cand(DZ[dzId][dzI],c,dzSel))dzDone();return 1}
@@ -451,11 +509,17 @@ const fm=t=>{t=Math.max(0,Math.ceil(t/1000));return Math.floor(t/60)+':'+String(
 function draw(){if(!started)return;if(drag&&!validDrag(drag))clearDrag();const rsd=$('rs');
  if(res&&rsd.hidden){rsd.hidden=0;const t=res.w=='d'?'🤝 무승부':(local||watching)?(res.w=='w'?'⚪ 백 승리!':'⚫ 흑 승리!'):res.w==me?'🎉 승리!':'😢 패배';const b=document.createElement('b'),s=document.createElement('div'),bt=document.createElement('button');b.textContent=t;s.style.fontSize='13px';s.textContent=res.why;bt.textContent='다시 하기';bt.onclick=()=>location.reload();rsd.append(b,s,bt)}
  const v=local?'w':me,bd=$('bd'),ss=(local||turn==me)&&sel?sel:null,tgs=ss?tg:[];
- const sg=JSON.stringify([B,ss,tgs,v,window.lastMove,[...A.w],[...A.b],chain,hint,duel,phase,turn,ui.mode,over,room?.ready,room?.pending]);
+ checkDraft();
+ const ordered=phase==='tgt'&&mine(pickQ[0]);
+ const ids=ordered?dzSel:draft?.ids;
+ const step=ordered?DZ[dzId][dzI]:draft&&DZ[draft.id][draft.ids.length];
+ const sg=JSON.stringify([draft,ordered&&[dzId,dzSel],B,ss,tgs,v,window.lastMove,[...A.w],[...A.b],chain,hint,duel,phase,turn,ui.mode,over,room?.ready,room?.pending]);
  if(follow&&(!validDrag(follow)||sg!==window._sg))stopFollow();
  if(sg!=window._sg){window._sg=sg;bd.innerHTML='';
   for(let i=0;i<8;i++)for(let j=0;j<8;j++){const r=v=='w'?i:7-i,c=v=='w'?j:7-j,q=B[r][c],d=document.createElement('div');
-   d.className='sq '+((r+c)%2?'d':'l')+(ss&&ss[0]==r&&ss[1]==c?' s':'')+(tgs.some(t=>t[0]==r&&t[1]==c)?' t':'')+(window.lastMove&&((window.lastMove[0]==r&&window.lastMove[1]==c)||(window.lastMove[2]==r&&window.lastMove[3]==c))?' lm':'')+(hint&&((hint[0]==r&&hint[1]==c)||(hint[2]==r&&hint[3]==c))?' hn':'')+(q&&duel&&(q.i==duel.a||q.i==duel.b)?' du':'');
+   d.className='sq '+((r+c)%2?'d':'l')+(ss&&ss[0]==r&&ss[1]==c?' s':'')+(tgs.some(t=>t[0]==r&&t[1]==c)?' t':'')+(window.lastMove&&((window.lastMove[0]==r&&window.lastMove[1]==c)||(window.lastMove[2]==r&&window.lastMove[3]==c))?' lm':'')+(hint&&((hint[0]==r&&hint[1]==c)||(hint[2]==r&&hint[3]==c))?' hn':'')+(q&&paired(q)?' du':'');
+   if(step&&legalTarget(step,ordered?pickQ[0]:me,ids,q))d.classList.add('eligible');
+   if(step&&q&&ids.includes(q.i))d.classList.add('s');
    if(q)d.innerHTML=pimg(q)||'<span class="'+q.c+'">'+U[q.t][q.c=='w'?0:1]+bad(q)+'</span>';
    d.dataset.r=r;d.dataset.c=c;if(draggableAt(r,c))d.classList.add("movable");
    d.onclick=e=>clickSquare(e,r,c);d.oncontextmenu=e=>{e.preventDefault();if(drag)return;click(r,c,1)};bd.appendChild(d)}}
@@ -463,7 +527,7 @@ function draw(){if(!started)return;if(drag&&!validDrag(drag))clearDrag();const r
  $('c0').className='clk'+(turn==a&&phase=='play'&&!over?' on':'');$('c1').className='clk'+(turn==b&&phase=='play'&&!over?' on':'');
  $('s0').textContent='점수 '+tot(a);$('s1').textContent='점수 '+tot(b);
  const nm=c=>[...A[c]].map(k=>AUG[k].n).join(', ')||'없음';
- let tx;if(phase=='pick')tx='증강 선택 중 (시계 정지)';else if(phase=='tgt')tx=mine(pickQ[0])?DZ[dzId][dzI].m+' (클릭/우클릭)':'상대가 기물을 지정하는 중…';
+ let tx;if(step)tx=step.m;else if(phase=='pick')tx='증강 선택 중 (시계 정지)';else if(phase=='tgt')tx=mine(pickQ[0])?DZ[dzId][dzI].m+' (클릭/우클릭)':'상대가 기물을 지정하는 중…';
  else if(ui.mode=='hb')tx='할복할 내 기물을 클릭 (취소: D)';else if(ui.mode=='grab')tx='그랩할 상대 기물을 클릭';
  else if(chain)tx='신난다! 계속 이동하세요 (S: 종료)';else tx=(peace?'🕊 이번 턴 아무도 죽지 않음 — ':'')+((local||watching)?(turn=='w'?'백':'흑')+' 차례':turn==me?'내 차례':'상대 차례');
  if(watching)tx=phase==='play'?(turn==='w'?'백':'흑')+' 차례':phase==='pick'?'증강 선택 중':'기물 지정 중';
@@ -494,7 +558,7 @@ function renderChoice(){
  const opening=phase==='pick'&&ST.opening;
  const pk=$('pk'),c=opening?me:pickQ?.[0],own=mine(c)&&!opening?.chosen?.[c];
  const hand=opening?opening.hands[c]:opts;
- const show=!over&&!watching&&(local||room?.ready)&&(phase==='pick'||(phase==='tgt'&&!own));
+ const show=!draft&&!over&&!watching&&(local||room?.ready)&&(phase==='pick'||(phase==='tgt'&&!own));
  if(!show){if(!pk.hidden){pk.hidden=true;pk.dataset.k='';pk.replaceChildren()}return}
  const key=[stage,c,phase,own,hand?.join(),!!room?.pending].join('|');
  if(pk.dataset.k===key)return;
@@ -530,7 +594,11 @@ function renderChoice(){
   $('backPick').onclick=()=>{list(id);pk.scrollTop=scroll};
   $('accept').onclick=ev=>{
    if(over||pk.dataset.k!==key||!mine(c)||!acceptsPick(c,id)||room?.pending)return;
-   ev.currentTarget.disabled=true;do_({k:'pick',c,id});draw()
+   ev.currentTarget.disabled=true;
+   if(opening&&DZ[id]&&!needsOrder(c,id)&&cand(DZ[id][0],c,[])){
+    draft={id,ids:[]};saveDraft();draw();return;
+   }
+   do_({k:'pick',c,id});draw()
   };
   $('backPick').focus({preventScroll:true});
  }
@@ -841,6 +909,17 @@ addEventListener('blur',cancelDrag);
 addEventListener('keydown',e=>{if(e.key==='Escape')cancelDrag()});
 
 function click(r,c,right){if(watching||over||!canPlay())return;const q=B[r][c];
+ if(draft){
+  if(!room.ready)return;
+  const {id,ids}=draft,steps=DZ[id];
+  if(!legalTarget(steps[ids.length],me,ids,q))return;
+  const targets=[...ids,q.i];
+  if(targets.length<steps.length&&cand(steps[targets.length],me,targets)){
+   draft.ids=targets;saveDraft();draw();return;
+  }
+  draft=null;saveDraft();
+  do_({k:'pick',c:me,id,targets});draw();return;
+ }
  if(phase=='tgt'){if(!mine(pickQ[0]))return;const st=DZ[dzId][dzI];if(q&&(st.o?q.c==pickQ[0]:q.c!=pickQ[0])&&st.f(q,dzSel))do_({k:'dz',r,x:c});return}
  if(phase!='play')return;
  if(ui.mode=='hb'){if(q&&q.c==ui.c&&q.t!='k'&&A[q.c].has('hb'))do_({k:'hb',c:q.c,r,x:c});ui.mode=0;return draw()}
@@ -901,7 +980,7 @@ function publish(s,full=false){
    if(!started)c.send({kind:'waiting'});
    else if(full||c.lastView!==s.rev||over){
     if(!packet){
-     const v=JSON.parse(snapshot());v.opts=[];v.rs=0;v.dzSel=[];
+     const v=JSON.parse(snapshot());v.opts=[];v.rs=0;v.dzSel=[];delete v.ST.opening;
      packet={kind:'view',match:s.viewId,rev:s.rev,state:JSON.stringify(v)};
     }
     c.send(packet);c.lastView=s.rev;
