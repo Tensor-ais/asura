@@ -265,8 +265,9 @@ body>p{margin:0!important}
  <div id="abs" class="card" hidden style="display:flex;gap:8px;flex-wrap:wrap"></div>
  <div id="pk" class="modal" hidden></div>
 </div>
-<p style="text-align:center;opacity:.6;font-size:12px;margin:24px 0 4px">※ 대부분 버그입니다</p>
+<p style="text-align:center;opacity:.6;font-size:12px;margin:24px 0 4px" id="footerNote"></p>
 <script>
+document.getElementById('footerNote').textContent=Math.random()<0.5?'※ 대부분 의도입니다':'※ 대부분 버그입니다';
 (()=>{
  const editing=e=>e.target?.closest?.('input,textarea,[contenteditable="true"]');
  for(const type of ['selectstart','dragstart']){
@@ -343,12 +344,12 @@ const AUG={
  gj:{n:'귀족',d:'룩이 퀸처럼, 단 3칸 이내',b:1},
  bp:{n:'빰빠밤',d:'그냥 기분이 좋아짐',b:1},
  bg:{n:'비긴 것…으로 하지…않을래…?',d:'즉시 무승부',l:1},
- cg:{n:'중국군',d:'내 기물이 전부 사라지고 폰 36개가 됨(왕 없음, 기물이 전멸하면 패배)',s:1},
+ cg:{n:'중국군',d:'내 기물이 전부 사라지고 폰 36개가 됨. 양측 모두 중국군이면 자기 진영 4줄에 32개씩 배치(왕 없음, 기물이 전멸하면 패배)',s:1},
  um:{n:'엄지',d:'상대는 점수가 낮은 기물로 높은 기물을 잡을 수 없음. 킹이 잡거나 잡힐 때는 점수 제한 없음',s:1},
  hm:{n:'헤르메스의 지령',d:'나이트가 매 턴 무작위 기물의 행마법을 사용. 현재 행마법은 지령 표시로 확인',s:1},
  lc:{n:'런창',d:'런던 시스템 7수가 이미 둔 상태로 시작',s:1},
  yh:{n:'연심(硏尋)',d:'다음 증강에서 연심(連心)이 26% 확률로 등장',s:1},
- pp:{n:'교황청',d:'왕에 더해 비숍도 모두 잡혀야 패배',s:1},
+ pp:{n:'교황청',d:'왕이 죽고 비숍이 하나도 남지 않으면 패배. 비숍의 자체 희생도 포함',s:1},
  jg:{n:'중지',d:'내 기물을 마지막으로 잡은 기물에 표식, 그걸 잡으면 보호막',s:1},
  rn:{n:'루난의 허리케인',d:'직접 포획하면 착지 칸 주변 1칸의 적(킹 포함)을 각각 50% 확률로 공격. 박격포는 포획한 칸이 중심',s:1},
  is:{n:'인도식 말',d:'나이트가 장기 상처럼 이동. 이동 경로가 막혀 있으면 이동할 수 없음',b:1},
@@ -386,7 +387,7 @@ const cheb=(a,b,y,x)=>Math.max(Math.abs(a-y),Math.abs(b-x));
 Object.assign(AUG,{
  gs:{n:'체크메이트의 거신병',d:'내 기물 전부를 희생해 거신병 소환 (체력 3, 퀸처럼 직선·대각선으로 최대 2칸 이동. 이동 후 반경 2칸 내 피아 모두 공격)',s:1},
  oo:{n:'1대1로 겨루자',d:'내 기물 1개와 상대 기물 1개를 지정. 지정 상대 기물이 증강 효과로 사라지면 대결은 무효 처리',s:1},
- sn:{n:'신난다!',d:'폰이 기물을 잡으면 계속 이동 (S키/버튼으로 종료)',s:1},
+ sn:{n:'신난다!',d:'폰이 기물을 잡을 때마다 한 번 더 이동. 빈칸으로 이동하면 턴 종료 (S키/버튼으로 중단 가능)',s:1},
  rs:{n:'붉은 실',d:'킹을 제외한 내 기물 둘이 행마법 공유. 하나가 죽으면 다른 쪽도 연쇄 공격을 받음. 보호막은 적용되지만 암살자·샌드백의 무적은 무시. 연쇄 사망 시 상대가 득점(암살자 5점, 샌드백 1점)',s:1},
  ga:{n:'신의 안배? 뭐 그런거야',d:'상대 턴마다 랜덤한 상대 기물이 무작위로 이동',s:1},
  jp:{n:'자가 포식',d:'원할 때마다 아직 한 번도 움직이지 않은 내 기물(킹·폰·박격포 제외) 1개를 지정. 지정된 기물은 2번의 내 턴 동안 여왕처럼 이동한 뒤 사라짐',s:1},
@@ -396,7 +397,7 @@ Object.assign(AUG,{
  sg:{n:'저격수',d:'비숍이 공격할 때 모든 기물을 뛰어넘음',b:1},
  ad:{n:'에이든',d:'킹이 아닌 내 기물 하나가 퀸처럼 이동. 적을 잡으면 거리에 관계없이 진행 방향으로 적 바로 뒤 빈칸에 착지. 착지할 수 없으면 공격 불가',b:1},
  mt:{n:'박격포',d:'비숍 1개 지정: 이동 불가, 반경 2~3칸 상대 기물 파괴',b:1},
- hp:{n:'작살잡이',d:'폰 1개가 작살잡이로 변하며 킹처럼 이동. 4칸 이내 적을 앞으로 끌어옴',b:1},
+ hp:{n:'작살잡이',d:'폰 1개가 작살잡이로 변하며 킹처럼 이동. 4칸 이내 적을 인접한 빈칸으로 끌어옴. 결투 중인 적도 그랩 가능하며 결투는 유지됨',b:1},
  ys:{n:'양의 안식처',d:'이번 턴 사망 방지. 폭발·자가 포식 만료는 다음 내 턴 종료로 연기 (쿨타임 10턴, 원할 때 언제든 사용)',b:1},
  gm:{n:'구원의 마왕',d:'왕이 한 번 죽으면 마왕으로 부활(중간 기물을 뛰어넘어 반경 3칸 이내 이동). 이후 마왕을 잡아야 승리',b:1},
  dh:{n:'듀라한이여 진격하라',d:'나이트 1개를 지정해 듀라한으로 만듦: 지정한 나이트만 이동 후 반경 1칸 안의 모든 기물 파괴 (아군 포함)',b:1}});
@@ -509,7 +510,13 @@ function kill(y,x,by,how,source){const q=B[y][x];if(!q)return 1;const sys=how=='
  return 1}
 function aoe(y,x,r,by,own){for(let a=-r;a<=r;a++)for(let b=-r;b<=r;b++){if(!a&&!b)continue;const yy=y+a,xx=x+b;if(yy<0||yy>7||xx<0||xx>7)continue;const q=B[yy][xx];if(!q)continue;if(peace)continue;if(q.c!=by)kill(yy,xx,by,'aoe',B[y][x]);else if(own)kill(yy,xx,q.t=='k'?opp(by):null,q.t=='k'?'aoe':'sac')}}
 function resolveCaptures(){const E=ev;ev=[];let w=0,why='목표 기물을 잡았습니다';
- for(const[q,by,royal]of E){if(!by||w)continue;const a=A[by];
+ for(const[q,by,royal]of E){if(w)break;
+  if(!by){
+   // A bishop can disappear through sacrifice without a credited attacker.
+   if(q.t==='b'&&kd[q.c]&&A[q.c].has('pp')&&!A[opp(q.c)].has('sj')&&!hasB(q.c))w=opp(q.c);
+   continue;
+  }
+  const a=A[by];
   if(a.has('sj')){if(royal)w=by}
   else{if(q.t=='k')kd[q.c]=1;if(kd[q.c]&&(!A[q.c].has('pp')||!pcs(q.c).some(z=>z[2].t=='b')))w=by}}
  if(!w){const ew=!pcs('w').length,eb=!pcs('b').length;if(ew&&eb){w='d';why='기물 전멸'}else if(ew||eb){w=ew?'b':'w';why='상대 기물이 전멸했습니다'}}
@@ -548,7 +555,7 @@ function doMove(a,b,y,x,promo='q'){const p=B[a][b],q=B[y][x],Z=A[p.c];window.las
 }
  return{p,q,cap,moved}}
 function mv(a,b,y,x,promo='q'){const r=doMove(a,b,y,x,promo);resolveCaptures();if(over||room?.finalMove)return;const p=r.p;
- if(A[p.c].has('sn')&&p.t=='p'&&(chain==p.i||(r.cap&&r.q))){const f=fid(p.i);if(f){const g=gen(f[0],f[1]);if(g.length){chain=p.i;sel=f;tg=g;return}}}
+ if(A[p.c].has('sn')&&p.t=='p'&&r.cap&&r.q){const f=fid(p.i);if(f){const g=gen(f[0],f[1]);if(g.length){chain=p.i;sel=f;tg=g;return}}}
  chain=0;endTurn()}
 function forced(c){const L=[];for(const[y,x]of pcs(c)){const g=gen(y,x);if(g.length)L.push([y,x,g])}if(!L.length)return;const s=L[ri(L.length)],t=s[2][ri(s[2].length)];doMove(s[0],s[1],t[0],t[1]);resolveCaptures()}
 function startTurn(){phase='play';lt=Date.now();grabbed=0;if(A[opp(turn)].has('ga'))forced(turn)}
@@ -631,7 +638,10 @@ function pick(c,id){A[c].add(id);const e=opp(c);
  if(id=='ss'){T[c]=60000;pcs(e).forEach(([y,x,q])=>{if(q.t!='p'&&q.t!='k'&&q.x!=='gs')kill(y,x,null,'sys')});ev=[]}
  if(id=='bg')return end('d','증강: 즉시 무승부');
  if(id=='yj')return end(c,'연심(連心) 발동');
- if(id=='cg'){pcs(c).forEach(([y,x])=>{B[y][x]=null});const rows=c=='w'?[7,6,5,4]:[0,1,2,3],ext=c=='w'?3:4;rows.forEach(i=>{for(let j=0;j<8;j++)if(!B[i][j])B[i][j]=mkp(c,'p')});[1,2,5,6].forEach(j=>{if(!B[ext][j])B[ext][j]=mkp(c,'p')})}
+ if(id==='cg'&&A[e].has('cg')){
+  // The second selection replaces both armies, including the first side's advanced pawns.
+  B=B.map((row,r)=>row.map(()=>mkp(r<4?'b':'w','p')));
+ }else if(id=='cg'){pcs(c).forEach(([y,x])=>{B[y][x]=null});const rows=c=='w'?[7,6,5,4]:[0,1,2,3],ext=c=='w'?3:4;rows.forEach(i=>{for(let j=0;j<8;j++)if(!B[i][j])B[i][j]=mkp(c,'p')});[1,2,5,6].forEach(j=>{if(!B[ext][j])B[ext][j]=mkp(c,'p')})}
  if(id=='lc'){(c=='w'?[[6,3,4,3],[7,6,5,5],[7,2,4,5],[6,4,5,4],[7,5,5,3],[7,1,6,3],[6,2,5,2]]:[[1,3,3,3],[0,6,2,5],[0,2,3,5],[1,4,2,4],[0,5,2,3],[0,1,1,3],[1,2,2,2]]).forEach(([a,b,y,x])=>{if(B[a][b]&&!B[y][x]){B[y][x]=B[a][b];B[a][b]=null}})}
  if(id=='gs'){const kp=pcs(c).find(z=>z[2].t=='k'),pos=kp?[kp[0],kp[1]]:[c=='w'?7:0,4];pcs(c).forEach(([y,x])=>{B[y][x]=null});const g=mkp(c,'q');g.x='gs';g.hp=2;B[pos[0]][pos[1]]=g}
  if(id!=='jp'&&DZ[id]&&beginDZ(c,id)){
@@ -668,6 +678,7 @@ function apply(d){switch(d.k){
  case'jp':{const q=B[d.r]?.[d.x];if(phase!='play'||d.c!==turn||!A[d.c]?.has('jp')||!canDevour(q,d.c))return 0;q.jp=2;return 1}
  case'ak':{const q=B[d.r]?.[d.x];if(phase!='play'||d.c!==turn||!A[d.c]?.has('ak')||!q||q.c!==d.c||q.t!=='p'||q.x||q.ak||pcs(d.c).some(z=>z[2].ak))return 0;q.ak=2;return 1}
  case'mv':{if(phase!='play')return 0;const p=B[d.a]?.[d.b];if(!p||p.c!=turn||(chain&&p.i!=chain)||!gen(d.a,d.b).some(t=>t[0]==d.y&&t[1]==d.x))return 0;const promote=p.t=='p'&&p.x!='sb'&&p.x!='ad'&&(d.y==0||d.y==7);if(promote&&!['q','b','r','n'].includes(d.promo))return 0;if(!promote&&d.promo!==undefined)return 0;mv(d.a,d.b,d.y,d.x,d.promo||'q');return 1}
+ // Grab moves the same piece ID without a capture check, preserving its duel.
  case'grab':{const h=B[d.a]?.[d.b];if(phase!='play'||!h||h.x!='hp'||h.c!=turn||grabbed)return 0;const q=B[d.y]?.[d.x];if(!q||q.c==h.c||cheb(d.a,d.b,d.y,d.x)>4)return 0;
   const dr=h.c=='w'?-1:1,sq=[[d.a+dr,d.b],[d.a,d.b-1],[d.a,d.b+1],[d.a-dr,d.b]].find(([y,x])=>y>=0&&y<8&&x>=0&&x<8&&!B[y][x]);if(!sq)return 0;
   B[sq[0]][sq[1]]=q;q.mvd=1;B[d.y][d.x]=null;grabbed=1;sel=null;tg=[];return 1}
