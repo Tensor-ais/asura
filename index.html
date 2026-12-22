@@ -207,6 +207,7 @@ body>p{margin:0!important}
 <div id="lobby" class="card" hidden>
  <div>방 코드를 정해 두 사람이 같은 코드를 입력하면 연결돼요. 먼저 입장한 사람이 백입니다. 두 자리가 모두 차면 자동으로 관전합니다.</div>
  <div class="row" style="margin-top:8px"><input id="code" placeholder="방 코드" style="flex:1;min-width:0"><button id="go">입장</button><button id="cancel" hidden>대기 취소</button></div>
+ <button id="joinOnly" style="margin-top:8px">기존 방 참가</button>
  <button id="loc" style="margin-top:8px">한 화면에서 둘이 하기</button>
  <div id="lm" role="status" style="margin-top:6px"><small></small></div>
  <small id="iceReport" style="display:block;line-height:1.5;overflow-wrap:anywhere"></small>
@@ -1179,7 +1180,7 @@ $('loc').onclick=()=>{releaseId();local=1;start()};
 $('code').addEventListener('keydown',e=>{if(e.key==='Enter')$('go').onclick()});
 
 // 방은 PeerJS ID, 세션은 한 판에만 유효한 무작위 코드다.
-let room=null,watching=false,warm=null;
+let room=null,watching=false;
 // PeerJS 1.5.4의 기본 TURN 서비스는 종료됐다. 모든 역할에 같은 ICE 설정을 사용한다.
 const stunServers=[{urls:'stun:stun.l.google.com:19302'},{urls:'stun:stun.cloudflare.com:3478'}];
 let iceServers=stunServers;
@@ -1191,15 +1192,8 @@ function configureIce(){
   if(!/^turns?:/i.test(urls)||!username||!credential)return false;
   try{new RTCPeerConnection({iceServers:[{urls,username,credential}]}).close()}catch{return false}
  }
- if(relay||iceServers!==stunServers)clearWarm();
  iceServers=relay?[...stunServers,{urls,username,credential}]:stunServers;
  return true;
-}
-function warmUp(){
- if(!started&&!room&&!warm)warm=prepareGuest();
-}
-function clearWarm(){
- if(warm){discardGuest({prepared:warm});warm=null}
 }
 function publish(s,full=false){
  if(s.guest||!s.viewers.size)return;
@@ -1318,10 +1312,11 @@ function status(){
  const remaining=Math.max(0,Math.ceil((s.deadline-Date.now())/1000));
  $('netState').textContent=label+' · '+(over?'종료':started?
    (s.ready?(offline?'대국 진행 중 · 재연결 중':'연결됨'+(s.connectInfo||'')):'재연결 중 '+remaining+'초'+(watching?'':s.finalMove?' · 결과 전송 대기':phase!=='play'?'':turn===me?' · 내 차례입니다. 수를 둘 수 있어요.':' · 상대 차례')):
-   (offline?'방 서버 연결 중':s.guest?'입장 중':'대기 중'));
+   (offline?'방 서버 연결 중':s.guest?'참가자 · 입장 중':'방장 · 대기 중'));
 }
 function releaseId(msg=''){
- const s=room;room=null;clearWarm();if(!started)watching=false;
+ const s=room;room=null;if(!started)watching=false;
+ $('joinOnly').hidden=false;
  $('go').disabled=$('code').disabled=false;$('cancel').hidden=true;$('relay').hidden=false;
  s?.stopRaces?.();
  clearInterval(s?.iceTimer);
@@ -1329,7 +1324,6 @@ function releaseId(msg=''){
  if(!started)$('netState').textContent='';
  if(!s)return;
  clearTimeout(s.helloTimer);clearTimeout(s.signalTimer);clearTimeout(s.dialTimer);clearTimeout(s.watch);clearTimeout(s.linkTimer);
- discardGuest(s);
  if(s.peer&&!s.peer.destroyed)s.peer.destroy();
 }
 $('cancel').onclick=()=>{if(!started)releaseId('대기를 취소했습니다.')};
@@ -1404,22 +1398,6 @@ function replayBlack(list){
   }
  }
 }
-// Start guest registration while PeerServer decides who owns this room.
-function prepareGuest(){
- const id='asuraguest-'+randomCode();
- try{
-  const peer=createPeer(id);
-  peer.on('error',()=>{});
-  peer.on('connection',rejectEarly);
-  return {id,peer};
- }catch{return null}
-}
-function rejectEarly(conn){conn.close()}
-function discardGuest(s){
- const peer=s.prepared?.peer;
- s.prepared=null;
- if(peer&&!peer.destroyed)peer.destroy();
-}
 function takenError(e){
  return /unavailable[-_ ]?id|id[-_ ]?taken|is (?:already )?taken/i.test([e?.type,e?.code,e?.message,e].join(' '));
 }
@@ -1432,34 +1410,37 @@ function iceSummary(desc){
  }
  return [...types].join('+')||'없음';
 }
-function joinRoom(code,guest=false,until=Date.now()+120000,tries=0,saved=null,prepared=null){
+function joinRoom(code,guest=false,until=Date.now()+120000,tries=0,saved=null,joinOnly=false){
  const id='chessasura-'+code;
  $('iceReport').textContent='';
  const s=room={code,guest,moves:[],viewers:new Set(),viewId:randomCode(),deadline:until,ready:false,rev:0,sid:'',dial:0,signal:0,tries};
  const live=()=>room===s;
+ $('joinOnly').hidden=guest||!!saved;
  $('go').disabled=$('code').disabled=true;$('cancel').hidden=false;$('relay').hidden=true;
  note(guest?'방에 연결 중…':'방을 확인하는 중…');
  let p;
- if(prepared&&(prepared.peer.destroyed||prepared.peer.disconnected)){
-  discardGuest({prepared});prepared=null;
- }
- s.player=guest?(saved?.player||prepared?.id||'asuraguest-'+randomCode()):id;
+ s.player=guest?(saved?.player||'asuraguest-'+randomCode()):id;
  if(saved){
-  clearWarm();s.sid=saved.sid;s.rev=saved.rev;s.confirmed=true;s.moves=saved.moves||[];s.finalMove=saved.finalMove;s.blackStart=saved.blackStart;s.opponent=saved.player;
+  s.sid=saved.sid;s.rev=saved.rev;s.confirmed=true;s.moves=saved.moves||[];s.finalMove=saved.finalMove;s.blackStart=saved.blackStart;s.opponent=saved.player;
   me=guest?'b':'w';window._code=s.sid;
   if(!started)start();
   restore(saved.state);lt=saved.saved;
  }
  try{
-  p=s.peer=prepared?.peer||createPeer(s.player);
-  if(prepared)p.off('connection',rejectEarly);
-  if(!guest&&!saved){s.prepared=warm||prepareGuest();warm=null}
+  p=s.peer=createPeer(s.player);
  }
  catch{room=null;return releaseId('방에 연결하지 못했습니다.')}
  function stop(msg){
   if(!live())return;
   if(started&&!over){end('d',msg);status();draw()}
   releaseId(msg);
+ }
+ function tryParticipant(reason){
+  if(!live()||guest||started||saved||s.opened||Date.now()>=until)return false;
+  releaseId();
+  joinRoom(code,true,until,tries);
+  if(room?.guest&&!room.opened)note('기존 방에 참가하는 중… ('+reason+')');
+  return true;
  }
  function retryHost(){
   if(s.switching)return;
@@ -1470,7 +1451,7 @@ function joinRoom(code,guest=false,until=Date.now()+120000,tries=0,saved=null,pr
    if(!live())return;
    releaseId();
    if(Date.now()>=until)return note('방 연결 시간이 초과됐습니다.');
-   joinRoom(code,false,until,tries+1);
+   joinRoom(code,joinOnly,until,tries+1,null,joinOnly);
   },Math.min(delayFor(tries),Math.max(0,until-Date.now())));
  }
  function retrySignal(){
@@ -1494,7 +1475,7 @@ function joinRoom(code,guest=false,until=Date.now()+120000,tries=0,saved=null,pr
  function disposeRace(group,keep=null){
   if(races.get(group.key)!==group)return;
   races.delete(group.key);
-  clearTimeout(group.timer);clearInterval(group.progress);
+  clearTimeout(group.reverseTimer);clearTimeout(group.timer);clearInterval(group.progress);
   if(!guest){
    finished.add(group.key);
    if(finished.size>128)finished.delete(finished.values().next().value);
@@ -1511,7 +1492,7 @@ function joinRoom(code,guest=false,until=Date.now()+120000,tries=0,saved=null,pr
   for(const c of group.channels){
    const pc=c.peerConnection;
    const stage=c.open?'시작 신호 대기':pc?.remoteDescription?'ICE':'SDP';
-   const mode=c.metadata?.batchIce?'일괄':'순차';
+   const mode=c.metadata?.reverse?'방장 발신':c.metadata?.batchIce?'일괄':'순차';
    lines.push(mode+' '+stage+' (내 경로 '+iceSummary(pc?.localDescription)+' / 상대 '+iceSummary(pc?.remoteDescription)+')');
   }
   const elapsed=Math.floor((performance.now()-group.start)/1000);
@@ -1525,26 +1506,29 @@ function joinRoom(code,guest=false,until=Date.now()+120000,tries=0,saved=null,pr
    if(races.get(key)!==group)return;
    disposeRace(group);
    if(!live()||s.link||over)return;
-   if(guest)schedule(0);
-   if(!started&&!races.size)note(guest?'두 경로로 다시 연결 중…':'상대의 재연결을 기다리는 중…');
+   if(guest)schedule(0);else if(!started&&!races.size)$('joinOnly').hidden=false;
+   if(!started&&!races.size)note(guest?'통신 경로를 다시 확인하는 중…':'상대의 재연결을 기다리는 중…');
   },attemptLimit);
   if(!started)group.progress=setInterval(()=>reportRace(group),1000);
   return group;
  }
- function compete(group,c){
+ function compete(group,c,request=c.metadata){
   group.channels.add(c);
   const pending=()=>live()&&!over&&races.get(group.key)===group&&group.channels.has(c);
   const failed=()=>{
    if(!pending())return;
    group.channels.delete(c);c.close();
-   if(guest&&!group.channels.size&&!group.launching){
+   if(guest&&!group.channels.size&&!group.launching&&!group.awaitReverse){
     disposeRace(group);
     schedule(Math.max(0,attemptLimit-(performance.now()-group.start)));
    }
   };
   c.on('close',failed);c.on('error',failed);
   const pc=c.peerConnection;
-  pc?.addEventListener('icecandidateerror',e=>{if(pending()&&e.errorCode)group.errors.add(e.errorCode)});
+  pc?.addEventListener('icecandidateerror',e=>{if(pending()&&e.errorCode){
+   const kind=/^turns?:/i.test(e.url||'')?'TURN':'STUN';
+   group.errors.add(kind+' '+e.errorCode);
+  }});
   pc?.addEventListener('connectionstatechange',()=>{if(pc.connectionState==='failed')failed()});
   if(guest){
    // An open event alone cannot decide the guest's winner. The peer may see
@@ -1563,7 +1547,7 @@ function joinRoom(code,guest=false,until=Date.now()+120000,tries=0,saved=null,pr
    const win=()=>{
     if(!pending())return;
     disposeRace(group,c);
-    route(c,group.start);
+    route(c,group.start,request);
    };
    c.on('open',win);if(c.open)win();
   }
@@ -1575,9 +1559,9 @@ function joinRoom(code,guest=false,until=Date.now()+120000,tries=0,saved=null,pr
   const raceId=randomCode();
   const group=newRace(raceId,++attemptNumber,id);
   if(s.connectStart==null)s.connectStart=group.start;
-  group.launching=true;
+  group.awaitReverse=true;group.launching=true;
   for(const batchIce of [false,true]){
-   const metadata={sid:started?s.sid:'',pendingSid:started?'':s.sid,version:2,watch:watching,raceId,batchIce,attempt:attemptNumber};
+   const metadata={reverseCapable:true,sid:started?s.sid:'',pendingSid:started?'':s.sid,version:2,watch:watching,raceId,batchIce,attempt:attemptNumber};
    try{const c=p.connect(id,{reliable:true,metadata});if(c)compete(group,c)}catch{}
   }
   group.launching=false;
@@ -1599,13 +1583,13 @@ function joinRoom(code,guest=false,until=Date.now()+120000,tries=0,saved=null,pr
   if(started&&!s.deadline)s.deadline=Date.now()+120000;
   if(!started&&!guest){s.sid='';s.opponent=null}
   checkpoint();old.close();status();
-  if(guest)schedule(maxWait);
+  if(guest)schedule(maxWait);else if(!started)$('joinOnly').hidden=false;
   if(!started)note('WebRTC 연결 재시도 중… 계속 실패하면 대기를 취소하고 다른 네트워크나 TURN 설정을 사용해 보세요.');
  };
  function ready(){
   clearInterval(s.iceTimer);
   if(!s.ready&&s.connectStart!=null){
-   s.connectInfo=' · '+(s.link?.metadata?.batchIce?'일괄':'순차')+' · '+s.iceTries+'회 시도 · '+((performance.now()-s.connectStart)/1000).toFixed(1)+'초';
+   s.connectInfo=' · '+(s.link?.metadata?.reverse?'방장 발신':s.link?.metadata?.batchIce?'일괄':'순차')+' · '+s.iceTries+'회 시도 · '+((performance.now()-s.connectStart)/1000).toFixed(1)+'초';
    s.connectStart=null;
   }
   s.confirmed=true;s.ready=true;s.pending=false;s.deadline=0;s.dial=0;attemptNumber=0;s.last=Date.now();
@@ -1713,7 +1697,16 @@ function joinRoom(code,guest=false,until=Date.now()+120000,tries=0,saved=null,pr
  }
  p.on('connection',conn=>{
   const meta=conn.metadata;
-  if(!live()||guest||over||meta?.version!==2){conn.close();return}
+  if(!live()||over||meta?.version!==2){conn.close();return}
+  if(guest){
+   const active=races.get(meta.raceId);
+   if(conn.peer!==id||!active||meta.reverse!==true||active.reverseReceived||s.link){
+    conn.close();return;
+   }
+   active.reverseReceived=true;active.awaitReverse=false;
+   compete(active,conn);return;
+  }
+  if(meta.reverse){conn.close();return}
   if(!meta.raceId)return route(conn,performance.now());
   if(!/^[a-f0-9]{24}$/.test(meta.raceId)){conn.close();return}
   const key=conn.peer+':'+meta.raceId;
@@ -1725,11 +1718,26 @@ function joinRoom(code,guest=false,until=Date.now()+120000,tries=0,saved=null,pr
    disposeRace(previous);
   }
   const group=races.get(key)||newRace(key,attempt,conn.peer);
-  if(group.channels.size>=2){conn.close();return}
+  if([...group.channels].filter(c=>!c.metadata?.reverse).length>=2){conn.close();return}
+  if(!started&&!s.link)$('joinOnly').hidden=true;
+  if(!group.reversePlanned&&meta.reverseCapable===true&&!meta.watch&&
+     /^asuraguest-[a-f0-9]{24}$/.test(conn.peer)&&
+     (!started?!s.link||s.link.peer===conn.peer:
+       s.opponent===conn.peer&&(meta.sid||meta.pendingSid)===s.sid)){
+   // Keep the game roles fixed. Only the direction of the WebRTC offer changes.
+   group.reversePlanned=true;
+   group.reverseTimer=setTimeout(()=>{
+    if(!live()||over||!p.open||races.get(key)!==group)return;
+    try{
+     const metadata={version:2,reverse:true,raceId:meta.raceId,attempt};
+     const back=p.connect(group.peer,{reliable:true,metadata});
+     if(back)compete(group,back,meta);
+    }catch{}
+   },850);
+  }
   compete(group,conn);
  });
- function route(conn,at){
-  const meta=conn.metadata;
+ function route(conn,at,meta=conn.metadata){
   // The guest can retry before the old channel opens or reports failure.
   const opponent=s.link?.peer||s.opponent;
   if(meta.sid===''&&(meta.watch||(opponent&&opponent!==conn.peer))){
@@ -1743,8 +1751,7 @@ function joinRoom(code,guest=false,until=Date.now()+120000,tries=0,saved=null,pr
  }
  function onOpen(){
   if(!live()||s.switching)return;
-  discardGuest(s);
-  clearTimeout(s.watch);clearTimeout(s.signalTimer);s.signalTimer=null;
+   clearTimeout(s.watch);clearTimeout(s.signalTimer);s.signalTimer=null;
   s.opened=true;s.signal=0;s.signalSince=0;
   if(!guest&&!started){s.deadline=0;note('상대를 기다리는 중… (방 코드: '+code+')')}
   status();dial();
@@ -1764,10 +1771,9 @@ function joinRoom(code,guest=false,until=Date.now()+120000,tries=0,saved=null,pr
   if(!s.opened&&takenError(e)){
    if(guest){
     // A temporary guest name collided. Never claim the room as host.
-    releaseId();joinRoom(code,true,until,tries+1);return;
+    releaseId();joinRoom(code,true,until,tries+1,null,joinOnly);return;
    }
-   const next=s.prepared;s.prepared=null;
-   releaseId();joinRoom(code,true,until,tries,null,next);return;
+   releaseId();joinRoom(code,true,until,tries);return;
   }
   if(guest&&e.type==='peer-unavailable'){
    if(s.link?.open)return;
@@ -1784,20 +1790,23 @@ function joinRoom(code,guest=false,until=Date.now()+120000,tries=0,saved=null,pr
   if(e.type==='peer-unavailable')return;
   if(e.type==='browser-incompatible')return stop('WebRTC를 사용할 수 없습니다. Chrome 또는 Safari에서 열어 주세요.');
   if(!s.opened){
+   const reason=String(e?.type||'unknown').slice(0,48);
+   // A closed registration socket may hide ID-TAKEN. Probe with a fresh guest ID.
+   if(['network','socket-error','socket-closed','server-error','disconnected'].includes(reason)&&tryParticipant(reason))return;
    if(!['invalid-id','invalid-key'].includes(e?.type)&&tries<3&&Date.now()<until){
-    s.switching=true;clearTimeout(s.watch);note('연결을 다시 시도하는 중…');
+    s.switching=true;clearTimeout(s.watch);note('방 서버 등록 재시도 중… ('+reason+')');
     s.signalTimer=setTimeout(()=>{
      if(!live())return;
-     releaseId();joinRoom(code,guest,until,tries+1);
+     releaseId();joinRoom(code,guest,until,tries+1,null,joinOnly);
     },delayFor(tries));return;
    }
-   return stop('방에 연결하지 못했습니다. 네트워크를 확인해 주세요.');
+   return stop('방 서버 등록 실패 ('+reason+') · 네트워크 연결을 확인해 주세요.');
   }
   retrySignal();
  });
  p.on('disconnected',retrySignal);
  p.on('close',()=>{if(live()&&!s.switching)stop('방 서버 연결이 종료됐습니다.')});
- s.watch=setTimeout(()=>{if(live()&&!p.open){if(saved){releaseId();joinRoom(code,guest,until,tries+1,saved)}else stop('방 서버 응답 시간 초과')}},20000);
+ s.watch=setTimeout(()=>{if(live()&&!p.open){if(saved){releaseId();joinRoom(code,guest,until,tries+1,saved)}else if(!tryParticipant('방 서버 응답 지연'))stop('방 서버 응답 시간 초과')}},20000);
  if(p.open)onOpen();else status();
 }
 setInterval(()=>{
@@ -1824,7 +1833,7 @@ setInterval(()=>{
  }
  if(started&&!s.ready)status();
 },500);
-function enterRoom(){
+function enterRoom(joinOnly=false){
  if(started||room)return;
  const code=$('code').value.trim().toLowerCase();
  if(!/^[a-z0-9]+(?:[_-][a-z0-9]+)*$/.test(code))return note('영문·숫자와 단어 사이의 - 또는 _를 사용하세요.');
@@ -1832,13 +1841,16 @@ function enterRoom(){
   $('relay').open=true;return note('TURN 주소, 사용자 이름, 비밀번호를 확인하거나 모두 비워 주세요.');
  }
  watching=false;
- joinRoom(code);
+ joinRoom(code,joinOnly,Date.now()+120000,0,null,joinOnly);
 }
 $('turnSettings').onsubmit=e=>{e.preventDefault();enterRoom()};
-$('go').onclick=enterRoom;
-$('code').addEventListener('focus',warmUp);
-if (!asuraRedirecting) {
- warmUp();
- loadDisk();
-}
+$('go').onclick=()=>enterRoom();
+$('joinOnly').onclick=()=>{
+ if(started||room?.guest||room?.link)return;
+ const code=room?.code;
+ if(!code)return enterRoom(true);
+ releaseId();
+ joinRoom(code,true,Date.now()+120000,0,null,true);
+};
+if (!asuraRedirecting)loadDisk();
 </script></body></html>
