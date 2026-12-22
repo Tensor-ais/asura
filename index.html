@@ -1,6 +1,22 @@
 <!DOCTYPE html>
 <html lang="ko"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<script>
+const asuraRedirecting = (() => {
+  if (!['http:', 'https:'].includes(location.protocol)) return false;
+  const nav = performance.getEntriesByType('navigation')[0];
+  if (nav?.type !== 'reload') return false;
+  const url = new URL(location.href);
+  const stamp = String(Date.now());
+  url.searchParams.set('v', url.searchParams.get('v') === stamp ? stamp + '-1' : stamp);
+  try {
+    location.replace(url.href);
+    return true;
+  } catch {
+    return false;
+  }
+})();
+</script>
 <title>체스 아수라장</title>
 <style>
 :root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);--bg:#f6f4ef;--fg:#222;--l:#ead9b8;--d:#a97c50;--ac:#c0392b;--card:#fff;--sel:#f4d03f}
@@ -1476,6 +1492,8 @@ function enterRoom(){
 $('turnSettings').onsubmit=e=>{e.preventDefault();enterRoom()};
 $('go').onclick=enterRoom;
 $('code').addEventListener('focus',warmUp);
-warmUp();
-loadDisk();
+if (!asuraRedirecting) {
+ warmUp();
+ loadDisk();
+}
 </script></body></html>
