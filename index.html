@@ -953,7 +953,7 @@ function createPieceView(d){
  const shadow=cast.getContext('2d');
  d.paint=(x,y,h,z,p)=>{
   d.state=[x,y,h,z,p];
-  render(1,0,0);
+  render(h,z,p);
   g.style.translate=x+'px '+y+'px';
   shadow.clearRect(0,0,384,384);shadow.drawImage(g,0,0);
   cast.style.translate=x+'px '+y+'px';
@@ -980,7 +980,7 @@ function trackBoardChange(bd,view){
  const moves=[];
  for(const [id,dest] of now.positions){
   const from=old.positions.get(id);
-  if(!from||(from.r===dest.r&&from.c===dest.c))continue;
+  if(!from||from.p.x==="mt"||(from.r===dest.r&&from.c===dest.c))continue;
   const el=bd.querySelector('[data-r="'+from.r+'"][data-c="'+from.c+'"]');
   if(!el)continue;
   const victim=bd.querySelector('[data-r="'+dest.r+'"][data-c="'+dest.c+'"]');
@@ -1032,14 +1032,14 @@ function animateIncoming(moves){
     const t=Math.min(1,Math.max(0,(time-begin)/duration));
     if(t>=1||document.hidden)return cleanup();
     const u=Math.max(0,Math.min(1,(t-.11)/.78)),travel=u*u*(3-2*u);
-    const arch=Math.sin(Math.PI*t),h=.74*arch;
+    const arch=Math.sin(Math.PI*t),h=.34*arch;
     const sway=arch*Math.sin(2*Math.PI*t);
     for(const d of moves){
      const side=d.opposite?-1:1;
-     const x=d.x+d.dx*travel-side*d.size*.07*arch;
-     const y=d.y+d.dy*travel-d.size*.28*arch;
+     const x=d.x+d.dx*travel-side*d.size*.035*arch;
+     const y=d.y+d.dy*travel-d.size*.13*arch;
      if(d.victim)d.victim.style.opacity=Math.max(0,Math.min(1,(.84-t)/.18));
-     d.paint(x,y,h,.21*d.ux*sway,.17*d.uy*sway);
+     d.paint(x,y,h,.075*d.ux*sway,.06*d.uy*sway);
     }
     frame=requestAnimationFrame(tick);
    }catch(error){cleanup();console.warn('기물 이동 표시 실패',error)}
@@ -1057,20 +1057,11 @@ function lift(d){
  for(const el of board.querySelectorAll('.t'))el.classList.add('legal');
  d.reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
  const start=performance.now();
- let x=d.cx,y=d.cy,last=start,vx=0,vy=0,z=0,p=0,w=0,u=0;
- const clamp=(v,m)=>Math.max(-m,Math.min(m,v));
  function tick(now){
-  const dt=Math.min(.033,Math.max(.004,(now-last)/1000));last=now;
-  const k=1-Math.exp(-28*dt);
-  const ax=k*(clamp((d.cx-x)/dt,1800)-vx),ay=k*(clamp((d.cy-y)/dt,1800)-vy);
-  vx+=ax;vy+=ay;x=d.cx;y=d.cy;
-  w=0;u=0;z=0;p=0;
-  const t=d.reduce?1:Math.min(1,(now-start)/325),h=1;
-  const shift=(1-Math.min(1,t*1.8))**3;
-  d.paint(x+(b.left+d.px-d.x)*shift,y+(b.top+d.py-d.y)*shift,h,d.reduce?0:z,d.reduce?0:p);
-  if(d.reduce||t===1&&Math.abs(z)+Math.abs(p)+Math.abs(vx)+Math.abs(vy)+Math.abs(w)+Math.abs(u)<.012){
-   d.sleep=true;last=0;return;
-  }
+  const t=d.reduce?1:Math.max(0,Math.min(1,(now-start)/190));
+  const ease=t*t*(3-2*t),shift=1-ease;
+  d.paint(d.cx+(b.left+d.px-d.x)*shift,d.cy+(b.top+d.py-d.y)*shift,d.reduce?0:.42*ease,0,0);
+  if(t===1){d.sleep=true;return}
   d.frame=requestAnimationFrame(tick);
  }
  d.wake=tick;tick(start);
@@ -1127,7 +1118,7 @@ function clickSquare(e,r,c){
  const source=board.querySelector('[data-r="'+r+'"][data-c="'+c+'"] img');
  const pickup=mouse&&draggableAt(r,c)&&!tg.some(t=>t[0]===r&&t[1]===c);
  click(r,c);
- if(!pickup||sel?.[0]!==r||sel[1]!==c||!draggableAt(r,c))return;
+ if(!pickup||B[r]?.[c]?.x==='mt'||sel?.[0]!==r||sel[1]!==c||!draggableAt(r,c))return;
  follow={r,c,source,p:B[r][c],turn,rev:room?.rev,x:e.clientX,y:e.clientY,cx:e.clientX,cy:e.clientY};
  lift(follow);place(follow,e);
 }
@@ -1157,18 +1148,23 @@ addEventListener('pointermove',e=>{
  const d=drag;if(!d||d.id!==e.pointerId)return;
  if(!validDrag(d)||!d.el.isConnected||!(e.buttons&1))return clearDrag();
  d.cx=e.clientX;d.cy=e.clientY;
- if(!d.ghost){
+ if(!d.ghost&&!d.aiming){
   if(Math.hypot(e.clientX-d.x,e.clientY-d.y)<(e.pointerType==='touch'?8:5))return;
   board.setPointerCapture(d.id);
   sel=[d.r,d.c];tg=gen(d.r,d.c);draw();
-  lift(d);
+  if(d.p.x==='mt'){
+   // Stationary mortar: aim with the pointer while keeping the piece on its square.
+   d.aiming=true;
+   d.el=board.querySelector('[data-r="'+d.r+'"][data-c="'+d.c+'"]');
+   for(const el of board.querySelectorAll('.t'))el.classList.add('legal');
+  }else lift(d);
  }
  e.preventDefault();
  place(d,e);
 },{passive:false});
 addEventListener('pointerup',e=>{
  const d=drag;if(!d||d.id!==e.pointerId)return;
- if(!d.ghost)return clearDrag();
+ if(!d.ghost&&!d.aiming)return clearDrag();
  const dest=squareAt(e.clientX,e.clientY);
  const ok=dest&&validDrag(d)&&gen(d.r,d.c).some(([r,c])=>r===dest[0]&&c===dest[1]);
  lowerPiece(d,ok?dest[0]:d.r,ok?dest[1]:d.c);
@@ -1178,7 +1174,7 @@ addEventListener('pointerup',e=>{
 });
 function cancelDrag(){
  const held=follow||drag;if(held)lowerPiece(held,held.r,held.c);
- const lifted=drag?.ghost||follow;stopFollow();clearDrag();
+ const lifted=drag?.ghost||drag?.aiming||follow;stopFollow();clearDrag();
  if(lifted&&!chain){sel=null;tg=[];draw()}
 }
 for(const type of ['pointercancel','lostpointercapture'])addEventListener(type,e=>{
